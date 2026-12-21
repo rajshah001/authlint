@@ -71,10 +71,10 @@ def build_authz_prompt(
             "AUTHZ-003 (BFLA/Admin, CWE-863), AUTHZ-004 (Mass Assignment, CWE-915), "
             "AUTHZ-005 (Weak Auth/JWT, CWE-287), AUTHZ-006 (Business Logic, CWE-840).",
             "",
-            "Respond ONLY with JSON:",
-            '{"vulnerable": true|false, "reasoning": "concise trace", '
-            '"dismiss_rules": [], "findings": [{"rule_id": "AUTHZ-001", "cwe": "CWE-639", '
-            '"severity": "HIGH", "confidence": "HIGH", "title": "...", '
+            "Respond ONLY with JSON (write concise reasoning trace BEFORE the verdict):",
+            '{"reasoning": "1) entry/auth 2) user id/action 3) ownership/role/bounds check", '
+            '"vulnerable": true|false, "dismiss_rules": [], "findings": [{"rule_id": "AUTHZ-001", '
+            '"cwe": "CWE-639", "severity": "HIGH", "confidence": "HIGH", "title": "...", '
             '"reasoning": "...", "remediation": "..."}]}',
         ]
     )

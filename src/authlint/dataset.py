@@ -64,8 +64,8 @@ def export_mlx_dataset(
         for item in items:
             sl = _record_to_slice(item)
             assistant_obj = {
-                "vulnerable": bool(item.get("vulnerable", False)),
                 "reasoning": str(item.get("reasoning", "")),
+                "vulnerable": bool(item.get("vulnerable", False)),
                 "dismiss_rules": list(item.get("dismiss_rules", [])),
                 "findings": list(item.get("findings", [])),
             }
