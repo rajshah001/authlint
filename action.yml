@@ -1,0 +1,63 @@
+name: Authlint Authorization Review
+description: Scan API routes for BOLA/IDOR, missing auth, BFLA, mass assignment, and business-logic flaws with SARIF output.
+inputs:
+  target:
+    description: Path to scan
+    required: false
+    default: "."
+  mode:
+    description: Analysis mode (rules, slm, hybrid)
+    required: false
+    default: "rules"
+  backend:
+    description: SLM backend (openai for Ollama/vLLM or mlx on Apple Silicon)
+    required: false
+    default: "openai"
+  model:
+    description: Model name for SLM/hybrid mode
+    required: false
+    default: ""
+  base-url:
+    description: OpenAI-compatible inference base URL
+    required: false
+    default: "http://localhost:11434/v1"
+  format:
+    description: Output format (table, json, markdown, sarif)
+    required: false
+    default: "sarif"
+  output:
+    description: Optional output file path
+    required: false
+    default: "authlint-results.sarif"
+  fail-on:
+    description: Fail build on severity threshold (none, low, medium, high, critical)
+    required: false
+    default: "high"
+  diff-base:
+    description: Optional git ref to scan only changed files
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+      with:
+        python-version: "3.12"
+    - name: Install Authlint
+      shell: bash
+      run: pip install "${{ github.action_path }}"
+    - name: Run Authlint scan
+      shell: bash
+      run: |
+        ARGS=(scan "${{ inputs.target }}" --mode "${{ inputs.mode }}" --format "${{ inputs.format }}" --output "${{ inputs.output }}" --fail-on "${{ inputs.fail-on }}")
+        if [ "${{ inputs.mode }}" != "rules" ]; then
+          ARGS+=(--backend "${{ inputs.backend }}" --base-url "${{ inputs.base-url }}")
+          if [ -n "${{ inputs.model }}" ]; then
+            ARGS+=(--model "${{ inputs.model }}")
+          fi
+        fi
+        if [ -n "${{ inputs.diff-base }}" ]; then
+          ARGS+=(--diff "${{ inputs.diff-base }}")
+        fi
+        authlint "${ARGS[@]}"
