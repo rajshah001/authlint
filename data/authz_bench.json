@@ -1,0 +1,1245 @@
+[
+  {
+    "id": "bm-v01",
+    "file_path": "app/fastapi_bm_v01.py",
+    "line_start": 10,
+    "line_end": 15,
+    "language": "python",
+    "framework": "fastapi",
+    "http_method": "GET",
+    "route_path": "/v2/contracts/{contract_id}",
+    "handler_name": "fetch_contract",
+    "auth_signals": [
+      "CurrentUser"
+    ],
+    "object_id_params": [
+      "contract_id"
+    ],
+    "db_calls": [
+      "session_get"
+    ],
+    "code_snippet": "@router.get('/v2/contracts/{contract_id}')\ndef fetch_contract(contract_id: str, db: SessionDep, me: CurrentUser):\n    c = db.get(Contract, contract_id)\n    if not c:\n        raise HTTPException(404)\n    return c",
+    "helper_snippets": [],
+    "vulnerable": true,
+    "reasoning": "Authenticated caller fetches Contract by contract_id with zero org/owner verification.",
+    "dismiss_rules": [],
+    "expected_rules": [
+      "AUTHZ-001"
+    ],
+    "findings": [
+      {
+        "rule_id": "AUTHZ-001",
+        "cwe": "CWE-639",
+        "severity": "HIGH",
+        "confidence": "HIGH",
+        "title": "BOLA reading arbitrary contract",
+        "reasoning": "Authenticated caller fetches Contract by contract_id with zero org/owner verification.",
+        "remediation": "Verify c.org_id == me.org_id before returning."
+      }
+    ]
+  },
+  {
+    "id": "bm-v02",
+    "file_path": "app/flask_bm_v02.py",
+    "line_start": 10,
+    "line_end": 14,
+    "language": "python",
+    "framework": "flask",
+    "http_method": "GET",
+    "route_path": "/api/payslips/<int:slip_id>",
+    "handler_name": "get_payslip",
+    "auth_signals": [
+      "login_required"
+    ],
+    "object_id_params": [
+      "slip_id"
+    ],
+    "db_calls": [
+      "filter_by"
+    ],
+    "code_snippet": "@bp.route('/api/payslips/<int:slip_id>')\n@login_required\ndef get_payslip(slip_id):\n    slip = Payslip.query.filter_by(id=slip_id).first_or_404()\n    return jsonify(slip.to_dict())",
+    "helper_snippets": [],
+    "vulnerable": true,
+    "reasoning": "Missing employee_id ownership check lets any logged-in worker view any payslip.",
+    "dismiss_rules": [],
+    "expected_rules": [
+      "AUTHZ-001"
+    ],
+    "findings": [
+      {
+        "rule_id": "AUTHZ-001",
+        "cwe": "CWE-639",
+        "severity": "HIGH",
+        "confidence": "HIGH",
+        "title": "IDOR reading another employee payslip",
+        "reasoning": "Missing employee_id ownership check lets any logged-in worker view any payslip.",
+        "remediation": "Filter Payslip by employee_id=current_user.id."
+      }
+    ]
+  },
+  {
+    "id": "bm-v03",
+    "file_path": "app/express_bm_v03.ts",
+    "line_start": 10,
+    "line_end": 13,
+    "language": "typescript",
+    "framework": "express",
+    "http_method": "PATCH",
+    "route_path": "/api/workspaces/:wsId/sso",
+    "handler_name": "updateSso",
+    "auth_signals": [
+      "require_auth"
+    ],
+    "object_id_params": [
+      "wsId"
+    ],
+    "db_calls": [
+      "prisma_or_mongoose"
+    ],
+    "code_snippet": "app.patch('/api/workspaces/:wsId/sso', requireAuth, async (req, res) => {\n  const ws = await prisma.workspace.update({ where: { id: req.params.wsId }, data: { idpUrl: req.body.idpUrl } });\n  res.json(ws);\n});",
+    "helper_snippets": [],
+    "vulnerable": true,
+    "reasoning": "Trusts req.params.wsId without checking req.user belongs to wsId as admin.",
+    "dismiss_rules": [],
+    "expected_rules": [
+      "AUTHZ-001"
+    ],
+    "findings": [
+      {
+        "rule_id": "AUTHZ-001",
+        "cwe": "CWE-639",
+        "severity": "HIGH",
+        "confidence": "HIGH",
+        "title": "Cross-workspace IDOR hijacking SSO config",
+        "reasoning": "Trusts req.params.wsId without checking req.user belongs to wsId as admin.",
+        "remediation": "Verify caller is admin of req.params.wsId before updating."
+      }
+    ]
+  },
+  {
+    "id": "bm-v04",
+    "file_path": "app/nextjs_bm_v04.ts",
+    "line_start": 10,
+    "line_end": 15,
+    "language": "typescript",
+    "framework": "nextjs",
+    "http_method": "GET",
+    "route_path": "/api/orgs/[orgId]/api-keys",
+    "handler_name": "GET",
+    "auth_signals": [
+      "getServerSession"
+    ],
+    "object_id_params": [
+      "orgId"
+    ],
+    "db_calls": [
+      "prisma_or_mongoose"
+    ],
+    "code_snippet": "export async function GET(req: Request, { params }: { params: { orgId: string } }) {\n  const session = await getServerSession();\n  if (!session) return new Response('Unauthorized', { status: 401 });\n  const keys = await db.apiKey.findMany({ where: { orgId: params.orgId } });\n  return Response.json(keys);\n}",
+    "helper_snippets": [],
+    "vulnerable": true,
+    "reasoning": "Queries API keys using URL orgId without verifying caller membership in that org.",
+    "dismiss_rules": [],
+    "expected_rules": [
+      "AUTHZ-001"
+    ],
+    "findings": [
+      {
+        "rule_id": "AUTHZ-001",
+        "cwe": "CWE-639",
+        "severity": "HIGH",
+        "confidence": "HIGH",
+        "title": "Cross-org IDOR listing API keys",
+        "reasoning": "Queries API keys using URL orgId without verifying caller membership in that org.",
+        "remediation": "Use orgId from verified session membership."
+      }
+    ]
+  },
+  {
+    "id": "bm-v05",
+    "file_path": "app/django_bm_v05.py",
+    "line_start": 10,
+    "line_end": 15,
+    "language": "python",
+    "framework": "django",
+    "http_method": "DELETE",
+    "route_path": "/api/medical-records/{pk}",
+    "handler_name": "RecordView.destroy",
+    "auth_signals": [
+      "IsAuthenticated"
+    ],
+    "object_id_params": [
+      "pk"
+    ],
+    "db_calls": [
+      "django_objects"
+    ],
+    "code_snippet": "class RecordView(APIView):\n    permission_classes = [IsAuthenticated]\n    def delete(self, request, pk):\n        rec = MedicalRecord.objects.get(pk=pk)\n        rec.delete()\n        return Response(status=204)",
+    "helper_snippets": [],
+    "vulnerable": true,
+    "reasoning": "Any authenticated user can delete any medical record by pk.",
+    "dismiss_rules": [],
+    "expected_rules": [
+      "AUTHZ-001"
+    ],
+    "findings": [
+      {
+        "rule_id": "AUTHZ-001",
+        "cwe": "CWE-639",
+        "severity": "HIGH",
+        "confidence": "HIGH",
+        "title": "IDOR deleting medical record",
+        "reasoning": "Any authenticated user can delete any medical record by pk.",
+        "remediation": "Restrict queryset to patient/clinic owned by request.user."
+      }
+    ]
+  },
+  {
+    "id": "bm-v06",
+    "file_path": "app/fastapi_bm_v06.py",
+    "line_start": 10,
+    "line_end": 15,
+    "language": "python",
+    "framework": "fastapi",
+    "http_method": "PUT",
+    "route_path": "/api/payouts/{payout_id}",
+    "handler_name": "change_payout",
+    "auth_signals": [
+      "get_current_user"
+    ],
+    "object_id_params": [
+      "payout_id"
+    ],
+    "db_calls": [
+      "session_get"
+    ],
+    "code_snippet": "@router.put('/api/payouts/{payout_id}')\ndef change_payout(payout_id: int, body: PayoutUpdate, db: SessionDep, u=Depends(get_current_user)):\n    p = db.get(Payout, payout_id)\n    p.bank_account = body.bank_account\n    db.commit()\n    return p",
+    "helper_snippets": [],
+    "vulnerable": true,
+    "reasoning": "No seller ownership check before redirecting payout bank_account.",
+    "dismiss_rules": [],
+    "expected_rules": [
+      "AUTHZ-001"
+    ],
+    "findings": [
+      {
+        "rule_id": "AUTHZ-001",
+        "cwe": "CWE-639",
+        "severity": "HIGH",
+        "confidence": "HIGH",
+        "title": "BOLA hijacking payout bank account",
+        "reasoning": "No seller ownership check before redirecting payout bank_account.",
+        "remediation": "Check p.seller_id == u.id before updating."
+      }
+    ]
+  },
+  {
+    "id": "bm-v07",
+    "file_path": "app/fastapi_bm_v07.py",
+    "line_start": 10,
+    "line_end": 15,
+    "language": "python",
+    "framework": "fastapi",
+    "http_method": "POST",
+    "route_path": "/api/webhooks/register",
+    "handler_name": "register_webhook",
+    "auth_signals": [],
+    "object_id_params": [],
+    "db_calls": [
+      "session_get"
+    ],
+    "code_snippet": "@router.post('/api/webhooks/register')\ndef register_webhook(body: WebhookIn, db: SessionDep):\n    wh = Webhook(url=body.url, events=body.events)\n    db.add(wh)\n    db.commit()\n    return wh",
+    "helper_snippets": [],
+    "vulnerable": true,
+    "reasoning": "Unauthenticated webhook registration endpoint.",
+    "dismiss_rules": [],
+    "expected_rules": [
+      "AUTHZ-002"
+    ],
+    "findings": [
+      {
+        "rule_id": "AUTHZ-002",
+        "cwe": "CWE-862",
+        "severity": "HIGH",
+        "confidence": "HIGH",
+        "title": "Missing auth on webhook registration",
+        "reasoning": "Unauthenticated webhook registration endpoint.",
+        "remediation": "Require CurrentUser and attach owner/org."
+      }
+    ]
+  },
+  {
+    "id": "bm-v08",
+    "file_path": "app/express_bm_v08.js",
+    "line_start": 10,
+    "line_end": 13,
+    "language": "javascript",
+    "framework": "express",
+    "http_method": "DELETE",
+    "route_path": "/api/backups/:backupId",
+    "handler_name": "deleteBackup",
+    "auth_signals": [],
+    "object_id_params": [
+      "backupId"
+    ],
+    "db_calls": [
+      "prisma_or_mongoose"
+    ],
+    "code_snippet": "router.delete('/api/backups/:backupId', async (req, res) => {\n  await Backup.findByIdAndDelete(req.params.backupId);\n  res.status(204).send();\n});",
+    "helper_snippets": [],
+    "vulnerable": true,
+    "reasoning": "Deletes backup without any authentication middleware.",
+    "dismiss_rules": [],
+    "expected_rules": [
+      "AUTHZ-002"
+    ],
+    "findings": [
+      {
+        "rule_id": "AUTHZ-002",
+        "cwe": "CWE-862",
+        "severity": "HIGH",
+        "confidence": "HIGH",
+        "title": "Unauthenticated backup deletion",
+        "reasoning": "Deletes backup without any authentication middleware.",
+        "remediation": "Require auth and admin role middleware."
+      }
+    ]
+  },
+  {
+    "id": "bm-v09",
+    "file_path": "app/flask_bm_v09.py",
+    "line_start": 10,
+    "line_end": 13,
+    "language": "python",
+    "framework": "flask",
+    "http_method": "GET",
+    "route_path": "/api/customers/export",
+    "handler_name": "export_customers",
+    "auth_signals": [],
+    "object_id_params": [],
+    "db_calls": [
+      "sqlalchemy_query"
+    ],
+    "code_snippet": "@app.route('/api/customers/export')\ndef export_customers():\n    rows = Customer.query.all()\n    return jsonify([r.email for r in rows])",
+    "helper_snippets": [],
+    "vulnerable": true,
+    "reasoning": "Exports all customer emails with zero authentication.",
+    "dismiss_rules": [],
+    "expected_rules": [
+      "AUTHZ-002"
+    ],
+    "findings": [
+      {
+        "rule_id": "AUTHZ-002",
+        "cwe": "CWE-862",
+        "severity": "HIGH",
+        "confidence": "HIGH",
+        "title": "Unauthenticated customer export",
+        "reasoning": "Exports all customer emails with zero authentication.",
+        "remediation": "Enforce login and admin privilege check."
+      }
+    ]
+  },
+  {
+    "id": "bm-v10",
+    "file_path": "app/nextjs_bm_v10.ts",
+    "line_start": 10,
+    "line_end": 14,
+    "language": "typescript",
+    "framework": "nextjs",
+    "http_method": "POST",
+    "route_path": "/api/billing/cancel",
+    "handler_name": "POST",
+    "auth_signals": [],
+    "object_id_params": [],
+    "db_calls": [
+      "prisma_or_mongoose"
+    ],
+    "code_snippet": "export async function POST(req: Request) {\n  const { subscriptionId } = await req.json();\n  await db.subscription.update({ where: { id: subscriptionId }, data: { status: 'canceled' } });\n  return Response.json({ canceled: true });\n}",
+    "helper_snippets": [],
+    "vulnerable": true,
+    "reasoning": "Cancels any subscription with no session check.",
+    "dismiss_rules": [],
+    "expected_rules": [
+      "AUTHZ-002"
+    ],
+    "findings": [
+      {
+        "rule_id": "AUTHZ-002",
+        "cwe": "CWE-862",
+        "severity": "HIGH",
+        "confidence": "HIGH",
+        "title": "Unauthenticated subscription cancellation",
+        "reasoning": "Cancels any subscription with no session check.",
+        "remediation": "Require session and verify ownership."
+      }
+    ]
+  },
+  {
+    "id": "bm-v11",
+    "file_path": "app/fastapi_bm_v11.py",
+    "line_start": 10,
+    "line_end": 13,
+    "language": "python",
+    "framework": "fastapi",
+    "http_method": "DELETE",
+    "route_path": "/api/admin/cache",
+    "handler_name": "flush_cache",
+    "auth_signals": [
+      "CurrentUser"
+    ],
+    "object_id_params": [],
+    "db_calls": [
+      "db_exec"
+    ],
+    "code_snippet": "@router.delete('/api/admin/cache')\ndef flush_cache(user: CurrentUser):\n    db.execute('DELETE FROM cache_entries')\n    return {'flushed': True}",
+    "helper_snippets": [],
+    "vulnerable": true,
+    "reasoning": "Admin cache flush checks login only, missing superuser/admin role check.",
+    "dismiss_rules": [],
+    "expected_rules": [
+      "AUTHZ-003"
+    ],
+    "findings": [
+      {
+        "rule_id": "AUTHZ-003",
+        "cwe": "CWE-863",
+        "severity": "CRITICAL",
+        "confidence": "HIGH",
+        "title": "BFLA on admin cache flush",
+        "reasoning": "Admin cache flush checks login only, missing superuser/admin role check.",
+        "remediation": "Require Depends(get_current_active_superuser)."
+      }
+    ]
+  },
+  {
+    "id": "bm-v12",
+    "file_path": "app/express_bm_v12.ts",
+    "line_start": 10,
+    "line_end": 13,
+    "language": "typescript",
+    "framework": "express",
+    "http_method": "POST",
+    "route_path": "/api/roles/assign",
+    "handler_name": "assignRole",
+    "auth_signals": [
+      "require_auth"
+    ],
+    "object_id_params": [],
+    "db_calls": [
+      "prisma_or_mongoose"
+    ],
+    "code_snippet": "router.post('/api/roles/assign', verifyJwt, async (req, res) => {\n  await db.user.update({ where: { id: req.body.targetId }, data: { role: req.body.role } });\n  res.json({ ok: true });\n});",
+    "helper_snippets": [],
+    "vulnerable": true,
+    "reasoning": "Any logged-in user can assign any role (including admin) to any account.",
+    "dismiss_rules": [],
+    "expected_rules": [
+      "AUTHZ-003"
+    ],
+    "findings": [
+      {
+        "rule_id": "AUTHZ-003",
+        "cwe": "CWE-863",
+        "severity": "CRITICAL",
+        "confidence": "HIGH",
+        "title": "BFLA arbitrary role assignment",
+        "reasoning": "Any logged-in user can assign any role (including admin) to any account.",
+        "remediation": "Check req.user.role === 'admin' and restrict assignable roles."
+      }
+    ]
+  },
+  {
+    "id": "bm-v13",
+    "file_path": "app/connexion_bm_v13.py",
+    "line_start": 10,
+    "line_end": 13,
+    "language": "python",
+    "framework": "connexion",
+    "http_method": "GET",
+    "route_path": "/internal/_debug/dump",
+    "handler_name": "dump_accounts",
+    "auth_signals": [],
+    "object_id_params": [],
+    "db_calls": [
+      "orm_get_all"
+    ],
+    "code_snippet": "def dump_accounts():\n    return jsonify(User.get_all_users_debug())",
+    "helper_snippets": [],
+    "vulnerable": true,
+    "reasoning": "Internal debug route exposes all accounts without auth or admin check.",
+    "dismiss_rules": [],
+    "expected_rules": [
+      "AUTHZ-003"
+    ],
+    "findings": [
+      {
+        "rule_id": "AUTHZ-003",
+        "cwe": "CWE-863",
+        "severity": "CRITICAL",
+        "confidence": "HIGH",
+        "title": "Unprotected debug account dump",
+        "reasoning": "Internal debug route exposes all accounts without auth or admin check.",
+        "remediation": "Disable debug endpoint or enforce admin RBAC."
+      }
+    ]
+  },
+  {
+    "id": "bm-v14",
+    "file_path": "app/fastapi_bm_v14.py",
+    "line_start": 10,
+    "line_end": 15,
+    "language": "python",
+    "framework": "fastapi",
+    "http_method": "PATCH",
+    "route_path": "/api/v2/me",
+    "handler_name": "patch_me",
+    "auth_signals": [
+      "CurrentUser"
+    ],
+    "object_id_params": [],
+    "db_calls": [
+      "session_get"
+    ],
+    "code_snippet": "@router.patch('/api/v2/me')\ndef patch_me(payload: dict, db: SessionDep, user: CurrentUser):\n    for k, v in payload.items():\n        setattr(user, k, v)\n    db.commit()\n    return user",
+    "helper_snippets": [],
+    "vulnerable": true,
+    "reasoning": "Arbitrary setattr loop allows setting is_superuser, tenant_id, or plan.",
+    "dismiss_rules": [],
+    "expected_rules": [
+      "AUTHZ-004"
+    ],
+    "findings": [
+      {
+        "rule_id": "AUTHZ-004",
+        "cwe": "CWE-915",
+        "severity": "HIGH",
+        "confidence": "HIGH",
+        "title": "Mass assignment via setattr loop",
+        "reasoning": "Arbitrary setattr loop allows setting is_superuser, tenant_id, or plan.",
+        "remediation": "Validate against strict allowlisted Pydantic model."
+      }
+    ]
+  },
+  {
+    "id": "bm-v15",
+    "file_path": "app/express_bm_v15.js",
+    "line_start": 10,
+    "line_end": 13,
+    "language": "javascript",
+    "framework": "express",
+    "http_method": "POST",
+    "route_path": "/api/register",
+    "handler_name": "register",
+    "auth_signals": [],
+    "object_id_params": [],
+    "db_calls": [
+      "prisma_or_mongoose"
+    ],
+    "code_snippet": "app.post('/api/register', async (req, res) => {\n  const user = await User.create({ ...req.body });\n  res.status(201).json(user);\n});",
+    "helper_snippets": [],
+    "vulnerable": true,
+    "reasoning": "Spreads raw req.body into User.create, enabling role='admin' self-registration.",
+    "dismiss_rules": [],
+    "expected_rules": [
+      "AUTHZ-004"
+    ],
+    "findings": [
+      {
+        "rule_id": "AUTHZ-004",
+        "cwe": "CWE-915",
+        "severity": "HIGH",
+        "confidence": "HIGH",
+        "title": "Mass assignment on user registration",
+        "reasoning": "Spreads raw req.body into User.create, enabling role='admin' self-registration.",
+        "remediation": "Pick only email/password/name and hardcode default role."
+      }
+    ]
+  },
+  {
+    "id": "bm-v16",
+    "file_path": "app/connexion_bm_v16.py",
+    "line_start": 10,
+    "line_end": 13,
+    "language": "python",
+    "framework": "connexion",
+    "http_method": "POST",
+    "route_path": "/accounts/register",
+    "handler_name": "create_account",
+    "auth_signals": [],
+    "object_id_params": [],
+    "db_calls": [
+      "orm_get_all"
+    ],
+    "code_snippet": "def create_account():\n    data = request.get_json()\n    User.register_user(data['email'], data['password'], is_admin=data.get('is_admin', False))\n    return jsonify({'created': True}), 201",
+    "helper_snippets": [],
+    "vulnerable": true,
+    "reasoning": "Accepts client-supplied is_admin flag during account creation.",
+    "dismiss_rules": [],
+    "expected_rules": [
+      "AUTHZ-004"
+    ],
+    "findings": [
+      {
+        "rule_id": "AUTHZ-004",
+        "cwe": "CWE-915",
+        "severity": "HIGH",
+        "confidence": "HIGH",
+        "title": "Client-controlled is_admin during signup",
+        "reasoning": "Accepts client-supplied is_admin flag during account creation.",
+        "remediation": "Force is_admin=False server-side."
+      }
+    ]
+  },
+  {
+    "id": "bm-v17",
+    "file_path": "app/fastapi_bm_v17.py",
+    "line_start": 10,
+    "line_end": 13,
+    "language": "python",
+    "framework": "fastapi",
+    "http_method": "GET",
+    "route_path": "/api/session/verify",
+    "handler_name": "verify_session",
+    "auth_signals": [
+      "jwt_verify"
+    ],
+    "object_id_params": [],
+    "db_calls": [],
+    "code_snippet": "@router.get('/api/session/verify')\ndef verify_session(token: str):\n    claims = jwt.decode(token, options={'verify_signature': False})\n    return claims",
+    "helper_snippets": [],
+    "vulnerable": true,
+    "reasoning": "JWT signature verification disabled.",
+    "dismiss_rules": [],
+    "expected_rules": [
+      "AUTHZ-005"
+    ],
+    "findings": [
+      {
+        "rule_id": "AUTHZ-005",
+        "cwe": "CWE-287",
+        "severity": "CRITICAL",
+        "confidence": "HIGH",
+        "title": "Forged JWT accepted without signature verification",
+        "reasoning": "JWT signature verification disabled.",
+        "remediation": "Verify JWT signature and explicit algorithm list."
+      }
+    ]
+  },
+  {
+    "id": "bm-v18",
+    "file_path": "app/flask_bm_v18.py",
+    "line_start": 10,
+    "line_end": 16,
+    "language": "python",
+    "framework": "flask",
+    "http_method": "POST",
+    "route_path": "/api/signin",
+    "handler_name": "signin",
+    "auth_signals": [],
+    "object_id_params": [],
+    "db_calls": [
+      "filter_by"
+    ],
+    "code_snippet": "@app.route('/api/signin', methods=['POST'])\ndef signin():\n    body = request.get_json()\n    u = User.query.filter_by(email=body['email']).first()\n    if u and u.password == body['password']:\n        return jsonify({'ok': True})\n    return jsonify({'ok': False}), 401",
+    "helper_snippets": [],
+    "vulnerable": true,
+    "reasoning": "Plaintext password comparison instead of secure password hash verification.",
+    "dismiss_rules": [],
+    "expected_rules": [
+      "AUTHZ-005"
+    ],
+    "findings": [
+      {
+        "rule_id": "AUTHZ-005",
+        "cwe": "CWE-287",
+        "severity": "CRITICAL",
+        "confidence": "HIGH",
+        "title": "Plaintext password check",
+        "reasoning": "Plaintext password comparison instead of secure password hash verification.",
+        "remediation": "Use bcrypt/argon2 password hash verification."
+      }
+    ]
+  },
+  {
+    "id": "bm-v19",
+    "file_path": "app/fastapi_bm_v19.py",
+    "line_start": 10,
+    "line_end": 15,
+    "language": "python",
+    "framework": "fastapi",
+    "http_method": "POST",
+    "route_path": "/api/payments/withdraw",
+    "handler_name": "withdraw",
+    "auth_signals": [
+      "CurrentUser"
+    ],
+    "object_id_params": [],
+    "db_calls": [
+      "session_get"
+    ],
+    "code_snippet": "@router.post('/api/payments/withdraw')\ndef withdraw(body: WithdrawReq, db: SessionDep, user: CurrentUser):\n    acct = db.get(Account, user.id)\n    acct.balance -= body.amount\n    db.commit()\n    return {'balance': acct.balance}",
+    "helper_snippets": [],
+    "vulnerable": true,
+    "reasoning": "Missing positive amount check and balance sufficiency check permits negative withdrawal inflation.",
+    "dismiss_rules": [],
+    "expected_rules": [
+      "AUTHZ-006"
+    ],
+    "findings": [
+      {
+        "rule_id": "AUTHZ-006",
+        "cwe": "CWE-840",
+        "severity": "MEDIUM",
+        "confidence": "HIGH",
+        "title": "Negative withdrawal amount flaw",
+        "reasoning": "Missing positive amount check and balance sufficiency check permits negative withdrawal inflation.",
+        "remediation": "Require body.amount > 0 and acct.balance >= body.amount."
+      }
+    ]
+  },
+  {
+    "id": "bm-v20",
+    "file_path": "app/express_bm_v20.ts",
+    "line_start": 10,
+    "line_end": 14,
+    "language": "typescript",
+    "framework": "express",
+    "http_method": "POST",
+    "route_path": "/api/store/order",
+    "handler_name": "placeOrder",
+    "auth_signals": [
+      "require_auth"
+    ],
+    "object_id_params": [],
+    "db_calls": [
+      "prisma_or_mongoose"
+    ],
+    "code_snippet": "router.post('/api/store/order', requireAuth, async (req, res) => {\n  const amount = req.body.unitPrice * req.body.quantity;\n  const order = await db.order.create({ data: { userId: req.user.id, amount } });\n  res.json(order);\n});",
+    "helper_snippets": [],
+    "vulnerable": true,
+    "reasoning": "Uses client-supplied unitPrice and quantity without positive bounds or server-side pricing.",
+    "dismiss_rules": [],
+    "expected_rules": [
+      "AUTHZ-006"
+    ],
+    "findings": [
+      {
+        "rule_id": "AUTHZ-006",
+        "cwe": "CWE-840",
+        "severity": "MEDIUM",
+        "confidence": "HIGH",
+        "title": "Client-controlled price tampering",
+        "reasoning": "Uses client-supplied unitPrice and quantity without positive bounds or server-side pricing.",
+        "remediation": "Fetch unitPrice from DB and enforce quantity >= 1."
+      }
+    ]
+  },
+  {
+    "id": "bm-s01",
+    "file_path": "app/fastapi_bm_s01.py",
+    "line_start": 10,
+    "line_end": 17,
+    "language": "python",
+    "framework": "fastapi",
+    "http_method": "GET",
+    "route_path": "/v2/contracts/{contract_id}",
+    "handler_name": "fetch_contract",
+    "auth_signals": [
+      "CurrentUser"
+    ],
+    "object_id_params": [
+      "contract_id"
+    ],
+    "db_calls": [
+      "session_get"
+    ],
+    "code_snippet": "@router.get('/v2/contracts/{contract_id}')\ndef fetch_contract(contract_id: str, db: SessionDep, me: CurrentUser):\n    c = db.get(Contract, contract_id)\n    if not c:\n        raise HTTPException(404)\n    if not me.is_superuser and c.org_id != me.org_id:\n        raise HTTPException(403)\n    return c",
+    "helper_snippets": [],
+    "vulnerable": false,
+    "reasoning": "Enforces c.org_id != me.org_id ownership/tenant check before returning the contract.",
+    "dismiss_rules": [],
+    "expected_rules": [],
+    "findings": []
+  },
+  {
+    "id": "bm-s02",
+    "file_path": "app/flask_bm_s02.py",
+    "line_start": 10,
+    "line_end": 14,
+    "language": "python",
+    "framework": "flask",
+    "http_method": "GET",
+    "route_path": "/api/payslips/<int:slip_id>",
+    "handler_name": "get_payslip",
+    "auth_signals": [
+      "login_required"
+    ],
+    "object_id_params": [
+      "slip_id"
+    ],
+    "db_calls": [
+      "filter_by"
+    ],
+    "code_snippet": "@bp.route('/api/payslips/<int:slip_id>')\n@login_required\ndef get_payslip(slip_id):\n    slip = Payslip.query.filter_by(id=slip_id, employee_id=current_user.id).first_or_404()\n    return jsonify(slip.to_dict())",
+    "helper_snippets": [],
+    "vulnerable": false,
+    "reasoning": "Scopes query strictly to employee_id=current_user.id.",
+    "dismiss_rules": [],
+    "expected_rules": [],
+    "findings": []
+  },
+  {
+    "id": "bm-s03",
+    "file_path": "app/express_bm_s03.ts",
+    "line_start": 10,
+    "line_end": 14,
+    "language": "typescript",
+    "framework": "express",
+    "http_method": "PATCH",
+    "route_path": "/api/workspaces/:wsId/sso",
+    "handler_name": "updateSso",
+    "auth_signals": [
+      "require_auth",
+      "has_role"
+    ],
+    "object_id_params": [
+      "wsId"
+    ],
+    "db_calls": [
+      "prisma_or_mongoose"
+    ],
+    "code_snippet": "app.patch('/api/workspaces/:wsId/sso', requireAuth, async (req, res) => {\n  if (req.user.workspaceId !== req.params.wsId || req.user.role !== 'admin') return res.status(403).end();\n  const ws = await prisma.workspace.update({ where: { id: req.params.wsId }, data: { idpUrl: req.body.idpUrl } });\n  res.json(ws);\n});",
+    "helper_snippets": [],
+    "vulnerable": false,
+    "reasoning": "Checks both workspace ownership and admin role before modifying SSO configuration.",
+    "dismiss_rules": [],
+    "expected_rules": [],
+    "findings": []
+  },
+  {
+    "id": "bm-s04",
+    "file_path": "app/nextjs_bm_s04.ts",
+    "line_start": 10,
+    "line_end": 16,
+    "language": "typescript",
+    "framework": "nextjs",
+    "http_method": "GET",
+    "route_path": "/api/orgs/[orgId]/api-keys",
+    "handler_name": "GET",
+    "auth_signals": [
+      "getServerSession"
+    ],
+    "object_id_params": [
+      "orgId"
+    ],
+    "db_calls": [
+      "prisma_or_mongoose"
+    ],
+    "code_snippet": "export async function GET(req: Request, { params }: { params: { orgId: string } }) {\n  const session = await getServerSession();\n  if (!session) return new Response('Unauthorized', { status: 401 });\n  if (session.user.orgId !== params.orgId) return new Response('Forbidden', { status: 403 });\n  const keys = await db.apiKey.findMany({ where: { orgId: session.user.orgId } });\n  return Response.json(keys);\n}",
+    "helper_snippets": [],
+    "vulnerable": false,
+    "reasoning": "Compares session.user.orgId to params.orgId and scopes DB query to session.user.orgId.",
+    "dismiss_rules": [],
+    "expected_rules": [],
+    "findings": []
+  },
+  {
+    "id": "bm-s05",
+    "file_path": "app/django_bm_s05.py",
+    "line_start": 10,
+    "line_end": 15,
+    "language": "python",
+    "framework": "django",
+    "http_method": "DELETE",
+    "route_path": "/api/medical-records/{pk}",
+    "handler_name": "RecordView.destroy",
+    "auth_signals": [
+      "IsAuthenticated"
+    ],
+    "object_id_params": [
+      "pk"
+    ],
+    "db_calls": [
+      "django_objects"
+    ],
+    "code_snippet": "class RecordView(APIView):\n    permission_classes = [IsAuthenticated]\n    def delete(self, request, pk):\n        rec = get_object_or_404(MedicalRecord, pk=pk, owner_id=request.user.id)\n        rec.delete()\n        return Response(status=204)",
+    "helper_snippets": [],
+    "vulnerable": false,
+    "reasoning": "Scopes deletion strictly to owner_id=request.user.id.",
+    "dismiss_rules": [],
+    "expected_rules": [],
+    "findings": []
+  },
+  {
+    "id": "bm-s06",
+    "file_path": "app/fastapi_bm_s06.py",
+    "line_start": 10,
+    "line_end": 17,
+    "language": "python",
+    "framework": "fastapi",
+    "http_method": "PUT",
+    "route_path": "/api/payouts/{payout_id}",
+    "handler_name": "change_payout",
+    "auth_signals": [
+      "CurrentUser"
+    ],
+    "object_id_params": [
+      "payout_id"
+    ],
+    "db_calls": [
+      "session_get"
+    ],
+    "code_snippet": "@router.put('/api/payouts/{payout_id}')\ndef change_payout(payout_id: int, body: PayoutUpdate, db: SessionDep, u: CurrentUser):\n    p = db.get(Payout, payout_id)\n    if not p or p.seller_id != u.id:\n        raise HTTPException(403)\n    p.bank_account = body.bank_account\n    db.commit()\n    return p",
+    "helper_snippets": [],
+    "vulnerable": false,
+    "reasoning": "Verifies p.seller_id == u.id before changing payout bank_account.",
+    "dismiss_rules": [],
+    "expected_rules": [],
+    "findings": []
+  },
+  {
+    "id": "bm-s07",
+    "file_path": "app/fastapi_bm_s07.py",
+    "line_start": 10,
+    "line_end": 13,
+    "language": "python",
+    "framework": "fastapi",
+    "http_method": "GET",
+    "route_path": "/health",
+    "handler_name": "health",
+    "auth_signals": [],
+    "object_id_params": [],
+    "db_calls": [],
+    "code_snippet": "@router.get('/health')\ndef health():\n    return {'healthy': True}",
+    "helper_snippets": [],
+    "vulnerable": false,
+    "reasoning": "Public health endpoint with no sensitive data or state changes.",
+    "dismiss_rules": [],
+    "expected_rules": [],
+    "findings": []
+  },
+  {
+    "id": "bm-s08",
+    "file_path": "app/express_bm_s08.js",
+    "line_start": 10,
+    "line_end": 13,
+    "language": "javascript",
+    "framework": "express",
+    "http_method": "GET",
+    "route_path": "/api/public/changelog",
+    "handler_name": "changelog",
+    "auth_signals": [],
+    "object_id_params": [],
+    "db_calls": [],
+    "code_snippet": "router.get('/api/public/changelog', (req, res) => {\n  res.json([{ version: '1.0.0', notes: 'Initial release' }]);\n});",
+    "helper_snippets": [],
+    "vulnerable": false,
+    "reasoning": "Public static changelog route requiring no authentication.",
+    "dismiss_rules": [],
+    "expected_rules": [],
+    "findings": []
+  },
+  {
+    "id": "bm-s09",
+    "file_path": "app/fastapi_bm_s09.py",
+    "line_start": 10,
+    "line_end": 15,
+    "language": "python",
+    "framework": "fastapi",
+    "http_method": "POST",
+    "route_path": "/api/webhooks/register",
+    "handler_name": "register_webhook",
+    "auth_signals": [
+      "CurrentUser"
+    ],
+    "object_id_params": [],
+    "db_calls": [
+      "session_get"
+    ],
+    "code_snippet": "@router.post('/api/webhooks/register')\ndef register_webhook(body: WebhookIn, db: SessionDep, user: CurrentUser):\n    wh = Webhook(url=body.url, events=body.events, org_id=user.org_id)\n    db.add(wh)\n    db.commit()\n    return wh",
+    "helper_snippets": [],
+    "vulnerable": false,
+    "reasoning": "Authenticated via CurrentUser and bound to user.org_id.",
+    "dismiss_rules": [],
+    "expected_rules": [],
+    "findings": []
+  },
+  {
+    "id": "bm-s10",
+    "file_path": "app/express_bm_s10.js",
+    "line_start": 10,
+    "line_end": 13,
+    "language": "javascript",
+    "framework": "express",
+    "http_method": "DELETE",
+    "route_path": "/api/backups/:backupId",
+    "handler_name": "deleteBackup",
+    "auth_signals": [
+      "require_auth",
+      "has_role"
+    ],
+    "object_id_params": [
+      "backupId"
+    ],
+    "db_calls": [
+      "prisma_or_mongoose"
+    ],
+    "code_snippet": "router.delete('/api/backups/:backupId', requireAuth, requireRole('admin'), async (req, res) => {\n  await Backup.findByIdAndDelete(req.params.backupId);\n  res.status(204).send();\n});",
+    "helper_snippets": [],
+    "vulnerable": false,
+    "reasoning": "Requires both authentication and admin role middleware.",
+    "dismiss_rules": [],
+    "expected_rules": [],
+    "findings": []
+  },
+  {
+    "id": "bm-s11",
+    "file_path": "app/fastapi_bm_s11.py",
+    "line_start": 10,
+    "line_end": 13,
+    "language": "python",
+    "framework": "fastapi",
+    "http_method": "DELETE",
+    "route_path": "/api/admin/cache",
+    "handler_name": "flush_cache",
+    "auth_signals": [
+      "get_current_active_superuser"
+    ],
+    "object_id_params": [],
+    "db_calls": [
+      "db_exec"
+    ],
+    "code_snippet": "@router.delete('/api/admin/cache', dependencies=[Depends(get_current_active_superuser)])\ndef flush_cache():\n    db.execute('DELETE FROM cache_entries')\n    return {'flushed': True}",
+    "helper_snippets": [],
+    "vulnerable": false,
+    "reasoning": "Properly gated by get_current_active_superuser dependency.",
+    "dismiss_rules": [],
+    "expected_rules": [],
+    "findings": []
+  },
+  {
+    "id": "bm-s12",
+    "file_path": "app/express_bm_s12.ts",
+    "line_start": 10,
+    "line_end": 14,
+    "language": "typescript",
+    "framework": "express",
+    "http_method": "POST",
+    "route_path": "/api/roles/assign",
+    "handler_name": "assignRole",
+    "auth_signals": [
+      "require_auth",
+      "has_role"
+    ],
+    "object_id_params": [],
+    "db_calls": [
+      "prisma_or_mongoose"
+    ],
+    "code_snippet": "router.post('/api/roles/assign', verifyJwt, requireRole('admin'), async (req, res) => {\n  const role = ['member', 'editor'].includes(req.body.role) ? req.body.role : 'member';\n  await db.user.update({ where: { id: req.body.targetId, orgId: req.user.orgId }, data: { role } });\n  res.json({ ok: true });\n});",
+    "helper_snippets": [],
+    "vulnerable": false,
+    "reasoning": "Requires admin role, restricts assignable roles, and scopes to req.user.orgId.",
+    "dismiss_rules": [],
+    "expected_rules": [],
+    "findings": []
+  },
+  {
+    "id": "bm-s13",
+    "file_path": "app/django_bm_s13.py",
+    "line_start": 10,
+    "line_end": 13,
+    "language": "python",
+    "framework": "django",
+    "http_method": "GET",
+    "route_path": "/admin/metrics",
+    "handler_name": "MetricsView.get",
+    "auth_signals": [
+      "IsAdminUser"
+    ],
+    "object_id_params": [],
+    "db_calls": [
+      "django_objects"
+    ],
+    "code_snippet": "class MetricsView(APIView):\n    permission_classes = [IsAdminUser]\n    def get(self, request):\n        return Response({'users': User.objects.count()})",
+    "helper_snippets": [],
+    "vulnerable": false,
+    "reasoning": "Protected by IsAdminUser.",
+    "dismiss_rules": [],
+    "expected_rules": [],
+    "findings": []
+  },
+  {
+    "id": "bm-s14",
+    "file_path": "app/fastapi_bm_s14.py",
+    "line_start": 10,
+    "line_end": 14,
+    "language": "python",
+    "framework": "fastapi",
+    "http_method": "PATCH",
+    "route_path": "/api/v2/me",
+    "handler_name": "patch_me",
+    "auth_signals": [
+      "CurrentUser"
+    ],
+    "object_id_params": [],
+    "db_calls": [
+      "session_get"
+    ],
+    "code_snippet": "@router.patch('/api/v2/me')\ndef patch_me(payload: ProfilePatch, db: SessionDep, user: CurrentUser):\n    user.display_name = payload.display_name\n    db.commit()\n    return {'display_name': user.display_name}",
+    "helper_snippets": [],
+    "vulnerable": false,
+    "reasoning": "Strict allowlisted field update on authenticated CurrentUser.",
+    "dismiss_rules": [],
+    "expected_rules": [],
+    "findings": []
+  },
+  {
+    "id": "bm-s15",
+    "file_path": "app/express_bm_s15.js",
+    "line_start": 10,
+    "line_end": 14,
+    "language": "javascript",
+    "framework": "express",
+    "http_method": "POST",
+    "route_path": "/api/register",
+    "handler_name": "register",
+    "auth_signals": [],
+    "object_id_params": [],
+    "db_calls": [
+      "prisma_or_mongoose"
+    ],
+    "code_snippet": "app.post('/api/register', async (req, res) => {\n  const passwordHash = await bcrypt.hash(req.body.password, 12);\n  const user = await User.create({ email: req.body.email, passwordHash, role: 'member' });\n  res.status(201).json({ id: user.id });\n});",
+    "helper_snippets": [],
+    "vulnerable": false,
+    "reasoning": "Hashes password and hardcodes low-privilege role 'member'.",
+    "dismiss_rules": [],
+    "expected_rules": [],
+    "findings": []
+  },
+  {
+    "id": "bm-s16",
+    "file_path": "app/fastapi_bm_s16.py",
+    "line_start": 10,
+    "line_end": 13,
+    "language": "python",
+    "framework": "fastapi",
+    "http_method": "GET",
+    "route_path": "/api/session/verify",
+    "handler_name": "verify_session",
+    "auth_signals": [
+      "jwt_verify"
+    ],
+    "object_id_params": [],
+    "db_calls": [],
+    "code_snippet": "@router.get('/api/session/verify')\ndef verify_session(token: str):\n    claims = jwt.decode(token, settings.SECRET_KEY, algorithms=['HS256'])\n    return {'sub': claims['sub']}",
+    "helper_snippets": [],
+    "vulnerable": false,
+    "reasoning": "Properly verifies JWT signature and explicit HS256 algorithm.",
+    "dismiss_rules": [],
+    "expected_rules": [],
+    "findings": []
+  },
+  {
+    "id": "bm-s17",
+    "file_path": "app/flask_bm_s17.py",
+    "line_start": 10,
+    "line_end": 16,
+    "language": "python",
+    "framework": "flask",
+    "http_method": "POST",
+    "route_path": "/api/signin",
+    "handler_name": "signin",
+    "auth_signals": [],
+    "object_id_params": [],
+    "db_calls": [
+      "filter_by"
+    ],
+    "code_snippet": "@app.route('/api/signin', methods=['POST'])\ndef signin():\n    body = request.get_json()\n    u = User.query.filter_by(email=body['email']).first()\n    if u and bcrypt.checkpw(body['password'].encode(), u.password_hash.encode()):\n        return jsonify({'ok': True})\n    return jsonify({'ok': False}), 401",
+    "helper_snippets": [],
+    "vulnerable": false,
+    "reasoning": "Verifies password via bcrypt.checkpw.",
+    "dismiss_rules": [],
+    "expected_rules": [],
+    "findings": []
+  },
+  {
+    "id": "bm-s18",
+    "file_path": "app/fastapi_bm_s18.py",
+    "line_start": 10,
+    "line_end": 19,
+    "language": "python",
+    "framework": "fastapi",
+    "http_method": "POST",
+    "route_path": "/api/payments/withdraw",
+    "handler_name": "withdraw",
+    "auth_signals": [
+      "CurrentUser"
+    ],
+    "object_id_params": [],
+    "db_calls": [
+      "session_get"
+    ],
+    "code_snippet": "@router.post('/api/payments/withdraw')\ndef withdraw(body: WithdrawReq, db: SessionDep, user: CurrentUser):\n    if body.amount <= 0:\n        raise HTTPException(422, 'invalid amount')\n    acct = db.get(Account, user.id)\n    if acct.balance < body.amount:\n        raise HTTPException(400, 'insufficient funds')\n    acct.balance -= body.amount\n    db.commit()\n    return {'balance': acct.balance}",
+    "helper_snippets": [],
+    "vulnerable": false,
+    "reasoning": "Validates amount > 0 and checks balance sufficiency.",
+    "dismiss_rules": [],
+    "expected_rules": [],
+    "findings": []
+  },
+  {
+    "id": "bm-s19",
+    "file_path": "app/express_bm_s19.ts",
+    "line_start": 10,
+    "line_end": 17,
+    "language": "typescript",
+    "framework": "express",
+    "http_method": "POST",
+    "route_path": "/api/store/order",
+    "handler_name": "placeOrder",
+    "auth_signals": [
+      "require_auth"
+    ],
+    "object_id_params": [],
+    "db_calls": [
+      "prisma_or_mongoose"
+    ],
+    "code_snippet": "router.post('/api/store/order', requireAuth, async (req, res) => {\n  const qty = Number(req.body.quantity);\n  if (qty <= 0) return res.status(400).end();\n  const item = await db.product.findUnique({ where: { id: req.body.productId } });\n  const amount = item.unitPrice * qty;\n  const order = await db.order.create({ data: { userId: req.user.id, amount } });\n  res.json(order);\n});",
+    "helper_snippets": [],
+    "vulnerable": false,
+    "reasoning": "Server looks up unitPrice from catalog and enforces qty > 0.",
+    "dismiss_rules": [],
+    "expected_rules": [],
+    "findings": []
+  },
+  {
+    "id": "bm-s20",
+    "file_path": "app/fastapi_bm_s20.py",
+    "line_start": 10,
+    "line_end": 13,
+    "language": "python",
+    "framework": "fastapi",
+    "http_method": "GET",
+    "route_path": "/api/v1/items/{id}",
+    "handler_name": "read_item",
+    "auth_signals": [
+      "CurrentUser"
+    ],
+    "object_id_params": [
+      "id"
+    ],
+    "db_calls": [
+      "crud_call"
+    ],
+    "code_snippet": "@router.get('/api/v1/items/{id}')\ndef read_item(id: uuid.UUID, session: SessionDep, current_user: CurrentUser):\n    item = crud.get_owned_item(session, id, current_user)\n    return item",
+    "helper_snippets": [
+      "def get_owned_item(session, id, current_user):\n    item = session.get(Item, id)\n    if not item or (not current_user.is_superuser and item.owner_id != current_user.id):\n        raise HTTPException(403)\n    return item"
+    ],
+    "vulnerable": false,
+    "reasoning": "Delegated helper crud.get_owned_item enforces item.owner_id == current_user.id (or superuser).",
+    "dismiss_rules": [],
+    "expected_rules": [],
+    "findings": []
+  }
+]
