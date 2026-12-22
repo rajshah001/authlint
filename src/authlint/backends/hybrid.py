@@ -22,10 +22,11 @@ def _needs_slm_review(sl: AuthzSlice, rule_findings: list[Finding]) -> bool:
 
 
 def _dedupe_findings(findings: list[Finding]) -> list[Finding]:
-    seen: set[tuple[str, str, int]] = set()
+    # All findings of a slice share file/line/route, so detail is what tells same-rule hits apart
+    seen: set[tuple[str, str, int, str, str]] = set()
     out: list[Finding] = []
     for f in findings:
-        key = (f.rule_id, f.file_path, f.line)
+        key = (f.rule_id, f.file_path, f.line, f.route, f.detail)
         if key in seen:
             continue
         seen.add(key)
@@ -79,9 +80,12 @@ def analyze_slices(
         merged: list[Finding] = []
 
         # Enrich matching rule findings with SLM reasoning, keep non-dismissed rules
-        slm_by_rule = {sf.rule_id: sf for sf in verdict.findings}
+        slm_by_rule: dict[str, list[Finding]] = {}
+        for sf in verdict.findings:
+            slm_by_rule.setdefault(sf.rule_id, []).append(sf)
         for rf in kept_rules:
-            sf = slm_by_rule.pop(rf.rule_id, None)
+            matches = slm_by_rule.get(rf.rule_id)
+            sf = matches.pop(0) if matches else None
             if sf is not None:
                 merged.append(
                     Finding(
@@ -103,9 +107,9 @@ def analyze_slices(
             else:
                 merged.append(rf)
 
-        # Add novel findings discovered by SLM that deterministic rules missed
-        for sf in slm_by_rule.values():
-            merged.append(sf)
+        # Add remaining SLM findings: rules the deterministic pass missed, plus extra same-rule hits
+        for matches in slm_by_rule.values():
+            merged.extend(matches)
 
         all_findings.extend(merged)
 
