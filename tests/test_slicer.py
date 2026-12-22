@@ -102,3 +102,28 @@ def test_express_and_nextjs_slicing(tmp_path: Path) -> None:
     assert by_fw["nextjs"].route_path == "/api/orgs/[orgId]"
     assert "orgId" in by_fw["nextjs"].object_id_params
     assert "getServerSession" in by_fw["nextjs"].auth_signals
+
+
+def test_express_router_use_middleware_scoping(tmp_path: Path) -> None:
+    (tmp_path / "app.js").write_text(
+        "const express = require('express');\n"
+        "const router = express.Router();\n"
+        "const publicRouter = express.Router();\n"
+        "router.get('/api/orders/:orderId', async (req, res) => {\n"
+        "  res.json(await Order.findById(req.params.orderId));\n"
+        "});\n"
+        "router.use(requireAuth);\n"
+        "router.get('/api/invoices/:invoiceId', async (req, res) => {\n"
+        "  res.json(await Invoice.findById(req.params.invoiceId));\n"
+        "});\n"
+        "publicRouter.get('/api/users/:userId', async (req, res) => {\n"
+        "  res.json(await User.findById(req.params.userId));\n"
+        "});\n",
+        encoding="utf-8",
+    )
+    slices, _ = extract_slices(tmp_path)
+    assert [(s.route_path, s.auth_signals) for s in slices] == [
+        ("/api/orders/:orderId", []),
+        ("/api/invoices/:invoiceId", ["require_auth"]),
+        ("/api/users/:userId", []),
+    ]

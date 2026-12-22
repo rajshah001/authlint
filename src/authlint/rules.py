@@ -80,16 +80,17 @@ _SENSITIVE_RESOURCE_RE = re.compile(
     re.IGNORECASE,
 )
 _OWNERSHIP_CHECK_RE = re.compile(
-    r"(?:owner_id|user_id|author_id|created_by|tenant_id|org_id|organization_id)\s*(?:==|!=|===|!==)"
+    r"(?:owner_id|user_id|author_id|created_by|tenant_id|org_id|organization_id|owner)\s*(?:==|!=|===|!==)"
     r"|(?:current_user|session\.user|req\.user|request\.user)\.(?:id|username|email|org_id|tenant_id)"
-    r"|(?:filter_by|filter)\([^)]*(?:owner|user_id|username|org_id|tenant_id)\s*="
+    r"|(?:filter_by|filter)\([^)]*(?:owner(?:_id)?|user_id|username|org_id|tenant_id)\s*="
     r"|(?:where|findFirst|findUnique|findMany)\s*[\(:].{0,80}(?:userId|ownerId|orgId|tenantId)"
     r"|token_validator.*username|resp\s*==\s*.*username|is_superuser|is_admin|isAdmin|get_current_active_superuser",
     re.IGNORECASE | re.DOTALL,
 )
 _ADMIN_CHECK_RE = re.compile(
     r"(?:is_superuser|get_current_active_superuser|is_admin|isAdmin|IsAdminUser|"
-    r"require_admin|roles?_required|check_admin|user\.role\s*(?:==|===|!=|!==)|"
+    r"require_?(?:admin|role\(\s*['\"]admin['\"])"
+    r"|roles?_required|check_admin|user\.role\s*(?:==|===|!=|!==)|"
     r"current_user\.role|session\.user\.role|permissions\.includes\(['\"]admin)",
     re.IGNORECASE,
 )

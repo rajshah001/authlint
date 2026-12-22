@@ -111,6 +111,9 @@ _DB_CALL_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("crud_call", re.compile(r"\bcrud\.[a-zA-Z_][a-zA-Z0-9_]*\(")),
     ("db_delete_commit", re.compile(r"\bdb\.(?:session\.)?(?:add|delete|commit)\(")),
 )
+_JS_ROUTER_USE_RE = re.compile(
+    r"\b(\w+)\.use\(\s*(?:(['\"`])(/[^'\"`]*)\2\s*,\s*)?([\w.]+)\s*(?=[,)])"
+)
 _CALL_NAME_RE = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*\(")
 _METHOD_CALL_RE = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)\s*\(")
 _IGNORED_CALLS = frozenset(
@@ -813,6 +816,11 @@ def _slice_js_ts_file(
             return slices
 
     # 2. Express / Fastify route registrations: router.get('/path', mw, handler)
+    # Router-level middleware guards the routes registered below it: router.use(requireAuth)
+    router_mw = []
+    for m in _JS_ROUTER_USE_RE.finditer(file_text):
+        mount = (m.group(3) or "").rstrip("/") + "/"
+        router_mw.append((file_text.count("\n", 0, m.start()), m.group(1), mount, m.group(4)))
     for node in _walk_nodes(root_node):
         if node.type != "call_expression":
             continue
@@ -841,6 +849,10 @@ def _slice_js_ts_file(
             for a in arg_children[1:-1]
             if len(_node_text(a, source_bytes)) < 60
         ]
+        for line, owner, mount, mw in router_mw:
+            same_router_above = line < node.start_point[0] and owner == obj_txt
+            if same_router_above and (route_path + "/").startswith(mount):
+                mw_names.append(mw)
         helpers = _resolve_helpers(call_code + "\n" + file_text[:0], prop_txt, rel_path, symbols)
         for mw in mw_names:
             clean_mw = mw.split("(", 1)[0].strip()
