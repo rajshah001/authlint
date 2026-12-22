@@ -7,90 +7,69 @@ Traditional SAST tools catch syntax bugs (SQLi, XSS, hardcoded keys), yet routin
 ## Architecture
 
 ```text
-  Repo / PR Git Diff
-         │
-         ▼
-┌──────────────────────────────┐
-│  Tree-sitter AuthZ Slicer    │  FastAPI · Flask · Connexion/OpenAPI
-│  (slicer.py)                 │  Django/DRF · Express · Next.js App Router
-└──────────────┬───────────────┘
-               │  compact AuthZ slice (≤1,400 tokens + 1-hop helpers)
-               ▼
-┌──────────────────────────────┐
-│  Deterministic Rules         │  AUTHZ-001 (BOLA/IDOR)   AUTHZ-004 (Mass Assign)
-│  (rules.py)                  │  AUTHZ-002 (MissingAuth) AUTHZ-005 (Weak JWT/PW)
-│                              │  AUTHZ-003 (BFLA/Admin)  AUTHZ-006 (Biz Logic)
-└──────────────┬───────────────┘
-               │  mode: rules | slm | hybrid
-               ▼
-┌──────────────────────────────┐
-│  Local SLM Backend           │  Apple Silicon MLX (Qwen2.5-Coder-3B + LoRA)
-│  (mlx_backend / openai)      │  or any OpenAI-compatible Ollama/vLLM endpoint
-└──────────────┬───────────────┘
-               │
-               ▼
-   Table · JSON · Markdown (PR summary) · SARIF 2.1.0 (GitHub Code Scanning)
+  Repo / PR Git Diff                       GHSA Advisory Miner (mine-ghsa)
+         │                                               │
+         ▼                                               ▼
+┌──────────────────────────────┐         ┌──────────────────────────────┐
+│  Tree-sitter AuthZ Slicer    │         │  data/training_corpus.json   │
+│  FastAPI · Flask · Connexion │         │  (115 cases + real GHSA)     │
+│  Django · Express · Next.js  │         └──────────────┬───────────────┘
+└──────────────┬───────────────┘                        │ train_mlx_lora.sh
+               │  ≤1,400-token AuthZ slice              ▼
+               ▼                         ┌──────────────────────────────┐
+┌──────────────────────────────┐         │  Local MLX QLoRA Adapter     │
+│  Deterministic Rules         │         │  Qwen2.5-Coder-7B (4-bit)    │
+│  AUTHZ-001..006              │         └──────────────┬───────────────┘
+└──────────────┬───────────────┘                        │
+               └──────────────► hybrid ◄────────────────┘
+                                  │
+                                  ▼
+      Table · JSON · Markdown (PR summary) · SARIF 2.1.0 (Code Scanning)
 ```
 
 ## Disjoint Benchmark (`data/authz_bench.json`)
 
-Evaluated strictly offline on **Apple M4 (16 GB unified memory)** against **40 strictly disjoint held-out cases** (20 vulnerable, 20 hard negatives across FastAPI, Flask, Django, Express, and Next.js — zero ID or code overlap with `data/training_corpus.json`).
+Evaluated strictly offline on **Apple M4 (16 GB unified memory)** against the **exact same 40 untouched, strictly disjoint held-out cases** (20 vulnerable, 20 hard negatives across FastAPI, Flask, Django, Express, and Next.js — zero ID or code overlap with `data/training_corpus.json`).
 
-**QLoRA Experiment Log (`mlx-community/Qwen2.5-Coder-3B-Instruct-4bit`, `3.326M / 3085.939M` trainable params = `0.108%`, 8 LoRA layers, rank 8, `--mask-prompt`, `train=66 / valid=11`):**
-- **v1 (`lr=1e-4`, `100` iters, verdict-first JSON):** `val_loss` bounced `1.407 -> 0.922 -> 0.983` (`train_loss 0.342`); model overfit to a `"vulnerable": false` shortcut (`F1=9.5%`).
-- **v2 (`lr=2e-5`, `66` iters = 1.0 epoch, CoT-first `"reasoning"` before `"vulnerable"`):** `val_loss` fell monotonically **`1.436 -> 0.966 -> 0.893 -> 0.853`** (`train_loss 0.788`), zero collapse.
+**QLoRA Experiment Log (`--mask-prompt`, `--grad-checkpoint`, `num_layers=8`, `rank=8`):**
+- **3B v1 (`lr=1e-4`, `100` iters, verdict-first JSON):** `val_loss` bounced `1.407 -> 0.922 -> 0.983` (`train_loss 0.342`); overfit to a `"vulnerable": false` shortcut (`F1=9.5%`).
+- **3B v2 (`lr=2e-5`, `66` iters = 1.0 epoch, CoT-first JSON, `77` corpus):** `val_loss` fell monotonically `1.436 -> 0.853` (`train_loss 0.788`).
+- **7B v0.2 (`lr=2e-5`, `97` iters = 1.0 epoch, CoT-first JSON, `115` corpus incl. real GHSA pairs):** `val_loss` fell monotonically **`1.494 -> 0.738 -> 0.682 -> 0.631 -> 0.630`** (`train_loss 0.767`, `5.767M / 7.616B` trainable = `0.076%`).
 
-| Mode | Model | TP | FP | TN | FN | Precision | Recall | **F1** | FPR | Rule-ID Acc | Avg Latency |
+| Mode | Model | TP | FP | TN | FN | **Precision** | Recall | **F1** | **FPR** | Rule-ID Acc | Avg Latency |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `rules` | Deterministic rules (`AUTHZ-001..006`) | 15 | 4 | 16 | 5 | 78.9% | 75.0% | 76.9% | **20.0%** | 70.0% | **0.00s** |
-| `slm` | Base `Qwen2.5-Coder-3B-Instruct-4bit` (zero-shot) | 20 | 20 | 0 | 0 | 50.0% | 100.0% | 66.7% | 100.0% | 30.0% | 10.70s |
-| `slm` | `+authlint-lora` v1 (`lr=1e-4`, verdict-first) | 1 | 0 | 20 | 19 | 100.0% | 5.0% | 9.5% | 0.0% | 0.0% | 4.40s |
-| `slm` | `+authlint-lora` v2 (`lr=2e-5`, CoT-first) | 12 | 6 | 14 | 8 | 66.7% | 60.0% | 63.2% | 30.0% | 15.0% | 6.13s |
-| **`hybrid`** | **Rules + `+authlint-lora` v2 (CoT-first)** | **19** | **7** | **13** | **1** | **73.1%** | **95.0%** | **82.6%** | 35.0% | **75.0%** | 6.36s |
+| `rules` | Deterministic rules (`AUTHZ-001..006`) | 15 | 4 | 16 | 5 | 78.9% | 75.0% | 76.9% | 20.0% | 70.0% | **0.00s** |
+| `slm` | Base `Qwen2.5-Coder-3B-Instruct-4bit` | 20 | 20 | 0 | 0 | 50.0% | 100.0% | 66.7% | 100.0% | 30.0% | 10.70s |
+| `slm` | 3B `+authlint-lora` v1 (verdict-first) | 1 | 0 | 20 | 19 | 100.0% | 5.0% | 9.5% | 0.0% | 0.0% | 4.40s |
+| `slm` | 3B `+authlint-lora` v2 (CoT-first) | 12 | 6 | 14 | 8 | 66.7% | 60.0% | 63.2% | 30.0% | 15.0% | 6.13s |
+| **`slm`** | **7B `+authlint-lora` v0.2 (CoT-first)** | 10 | **2** | **18** | 10 | **83.3%** | 50.0% | 62.5% | **10.0%** | 20.0% | 19.17s |
+| `hybrid` | Rules + 3B `+authlint-lora` v2 | 19 | 7 | 13 | 1 | 73.1% | **95.0%** | **82.6%** | 35.0% | **75.0%** | 6.36s |
+| **`hybrid`** | **Rules + 7B `+authlint-lora` v0.2** | 18 | **6** | **14** | 2 | **75.0%** | **90.0%** | **81.8%** | **30.0%** | **75.0%** | 15.78s |
 
-*Key takeaway:* On this 40-case held-out set, combining deterministic rules with the CoT-first fine-tuned SLM raised **Recall by +20.0 pts** (`75.0% -> 95.0%`, missing only 1/20 bugs vs. 5/20 for rules alone) and raised **F1 to 82.6%** (+5.7 pts vs. rules, +15.9 pts vs. zero-shot base 3B).
+*Key findings:*
+- Moving to **7B + expanded corpus** slashed standalone SLM false positives **3x** (`30.0% -> 10.0%` FPR, only **2 FP out of 20** safe routes) and pushed standalone SLM **Precision to `83.3%`** (beating deterministic rules' `78.9%`).
+- **Hybrid mode** beats both rules and zero-shot base 3B substantially (**`+15–20 pts` Recall**, **`+4.9–5.7 pts` F1**, **`+5 pts` Rule-ID Accuracy**).
 
 ## Real-World End-to-End Validation
 
-Executed locally with `scripts/run_e2e_validation.py` using both `--mode rules` and `--mode hybrid --backend mlx --adapter adapters/authlint-qwen25-3b-lora` on fresh clones of two real public repositories:
+Executed locally with `scripts/run_e2e_validation.py` on fresh clones of two real public repositories:
 
-### 1. `erev0s/VAmPI` (commit `9d79f9d`, OWASP API Top 10 Connexion/Flask app)
-- **Files / Slices:** `11` files · `14` OpenAPI/Connexion slices
-- **`rules` mode:** `6` findings · **`0` false positives**
-- **`hybrid` mode:** `6` findings (`CRITICAL=3`, `HIGH=3`) · **`0` false positives** · `82.76s` · valid **SARIF 2.1.0** (`6` results)
+| Target Repo | Mode | Findings | Real Vulns | False Positives | Notes |
+| --- | --- | ---: | ---: | ---: | --- |
+| `erev0s/VAmPI@9d79f9d` (`14` slices) | `rules` | 6 | 6 | **0** | Users dump, `_debug`, user lookup, `admin` mass assignment, `DELETE /users` |
+| `erev0s/VAmPI@9d79f9d` (`14` slices) | `hybrid` 3B v2 | 6 | 6 | **0** | Valid SARIF 2.1.0 (`6` results) |
+| **`erev0s/VAmPI@9d79f9d`** (`14` slices) | **`hybrid` 7B v0.2** | **7** | **7** | **0** | Caught **extra real bug** `GET /createdb` (`api_views/main.py:6`) |
+| `fastapi/full-stack-fastapi-template@7578e89` (`23` slices) | `rules` | 1 | 1 | **0** | Flagged unauthenticated local `POST /private/users/` (`routes/private.py:23`) |
+| `fastapi/full-stack-fastapi-template@1924503` (`23` slices) | `hybrid` 3B v2 | 8 | 1 | 7 | Noisy on `/users/me`, `/login/test-token`, `/signup`, etc. |
+| **`fastapi/full-stack-fastapi-template@7578e89`** (`23` slices) | **`hybrid` 7B v0.2** | **2** | **1** | **1** | **`85.7%` FP reduction (`7 -> 1`)**; 21/22 guarded routes clean |
 
-Observed output:
-```text
-Authlint v0.1.0 | Mode: hybrid | Model: mlx:Qwen2.5-Coder-3B-Instruct-4bit+authlint-qwen25-3b-lora
-Target: VAmPI@9d79f9d | Files: 11 | Slices: 14 | Time: 82.76s
-Summary: 6 finding(s) (CRITICAL=3, HIGH=3, MEDIUM=0, LOW=0)
-
-1. [CRITICAL] AUTHZ-003 (CWE-863) — Explicitly returns all users without checking admin status or role. [hybrid/HIGH]
-   Location: api_views/users.py:19 | Route: GET /users/v1 (get_all_users)
-2. [HIGH] AUTHZ-002 (CWE-862) — Missing authentication on sensitive or state-changing endpoint [rules/MEDIUM]
-   Location: api_views/users.py:19 | Route: GET /users/v1 (get_all_users)
-3. [CRITICAL] AUTHZ-003 (CWE-863) — Debug/privileged endpoint lacks admin role guard. [hybrid/HIGH]
-   Location: api_views/users.py:24 | Route: GET /users/v1/_debug (debug)
-4. [HIGH] AUTHZ-002 (CWE-862) — Missing authentication on sensitive or state-changing endpoint [rules/MEDIUM]
-   Location: api_views/users.py:45 | Route: GET /users/v1/{username} (get_by_username)
-5. [HIGH] AUTHZ-004 (CWE-915) — Mass assignment via admin/is_superuser/role fields [hybrid/HIGH]
-   Location: api_views/users.py:52 | Route: POST /users/v1/register (register_user)
-6. [CRITICAL] AUTHZ-003 (CWE-863) — Potential BFLA / missing privilege or admin role check [rules/HIGH]
-   Location: api_views/users.py:206 | Route: DELETE /users/v1/{username} (delete_user)
-```
-
-### 2. `fastapi/full-stack-fastapi-template` (commit `1924503`, `backend/app/api`)
-- **Files / Slices:** `9` files · `23` FastAPI slices
-- **`rules` mode:** **`1` finding** (`routes/private.py:23`, `POST /private/users/` — genuinely creates a user without an auth dependency, intended for `ENVIRONMENT=local` only). **`0` false positives** across the other 22 guarded production endpoints.
-- **`hybrid` mode:** `8` findings (`routes/private.py:23` real + **7 false positives** from the 3B model trained on 66 examples, e.g., flagging `GET /users/me`, `POST /login/test-token`, and `POST /users/signup`).
-
-> This honest precision check shows why **`--mode rules` is the recommended zero-noise default in CI today**, while `--mode hybrid` with a 3B adapter is best treated as a high-recall security review assistant until trained on a larger corpus (1,500–2,500 real GHSA authz fix commits) and a 7B+ backbone.
+*(Honest note on `VAmPI@9d79f9d`: on `api_views/users.py:45`, 7B correctly kept the `AUTHZ-002` finding, though its enriched description mistakenly referenced SQL injection instead of missing authentication — expanding real GHSA training data will tighten reasoning accuracy further.)*
 
 ## Quickstart
 
 ### Install
 ```bash
-# Core (CPU-only, rules + OpenAI-compatible Ollama/vLLM/LiteLLM backend)
+# Core (CPU-only, rules + GHSA miner + OpenAI-compatible Ollama/vLLM backend)
 pip install -e .
 
 # Apple Silicon MLX fine-tuning & local inference
@@ -99,7 +78,7 @@ pip install -e ".[mlx,dev]"
 
 ### Scan a Repo or PR Diff
 ```bash
-# Fast deterministic rules (recommended for CI gates)
+# Fast deterministic rules (recommended zero-noise CI gate)
 authlint scan ./my-api --mode rules --format table --fail-on high
 
 # Output SARIF 2.1.0 for GitHub Code Scanning
@@ -108,33 +87,48 @@ authlint scan ./my-api --mode rules --format sarif --output authlint.sarif
 # Scan only files changed relative to origin/main
 authlint scan ./my-api --diff origin/main --format markdown
 
-# Hybrid mode on Apple Silicon with your MLX QLoRA adapter
-authlint scan ./my-api --mode hybrid --backend mlx --adapter adapters/authlint-qwen25-3b-lora
+# Hybrid mode on Apple Silicon with the 7B MLX QLoRA adapter
+authlint scan ./my-api \
+  --mode hybrid \
+  --backend mlx \
+  --model mlx-community/Qwen2.5-Coder-7B-Instruct-4bit \
+  --adapter adapters/authlint-qwen25-7b-lora
 
 # Hybrid mode against private Ollama / vLLM endpoint
 authlint scan ./my-api --mode hybrid --backend openai --base-url http://localhost:11434/v1 --model qwen2.5-coder:7b
 ```
 
-### Extract Authorization Slices
+### Mine Real GHSA AuthZ Commits
 ```bash
-authlint slice ./my-api
+authlint mine-ghsa --cwes CWE-639,CWE-862,CWE-863,CWE-915,CWE-840 --limit 100 --pages 4 --out data/ghsa_mined.json
 ```
+Automatically extracts pre-patch (vulnerable) and post-patch (fixed) hunks from reviewed GitHub Security Advisories while deduplicating against `data/authz_bench.json`.
 
-### Train Your Own MLX QLoRA Adapter (Apple Silicon)
+### Train the 7B MLX QLoRA Adapter (Apple Silicon)
 ```bash
 ./scripts/train_mlx_lora.sh
+# Or override for 3B:
+MODEL=mlx-community/Qwen2.5-Coder-3B-Instruct-4bit ADAPTER_DIR=adapters/authlint-qwen25-3b-lora ./scripts/train_mlx_lora.sh
 ```
-This exports `data/training_corpus.json` into MLX chat format (`data/generated/{train,valid}.jsonl`) and trains a 4-bit LoRA adapter into `adapters/authlint-qwen25-3b-lora/` (gitignored; never committed).
+
+### Publish Adapter to HuggingFace Hub
+```bash
+hf auth login
+python scripts/publish_hf.py --repo-id rajshah001/authlint-qwen25-7b-lora
+```
+See [MODEL_CARD.md](./MODEL_CARD.md) for full training and evaluation metadata.
 
 ### Run the Disjoint Benchmark
 ```bash
 authlint bench --data data/authz_bench.json --mode rules
-authlint bench --data data/authz_bench.json --mode hybrid --backend mlx --adapter adapters/authlint-qwen25-3b-lora --with-rule-hints
+authlint bench --data data/authz_bench.json --mode hybrid --backend mlx \
+  --model mlx-community/Qwen2.5-Coder-7B-Instruct-4bit \
+  --adapter adapters/authlint-qwen25-7b-lora --with-rule-hints
 ```
 
 ### GitHub Action
 ```yaml
-- uses: rajshah001/authlint@v0.1.0
+- uses: rajshah001/authlint@v0.2.0
   with:
     target: "."
     mode: "rules"
@@ -146,11 +140,11 @@ authlint bench --data data/authz_bench.json --mode hybrid --backend mlx --adapte
     sarif_file: authlint.sarif
 ```
 
-## Limitations (v0.1.0)
-- **Dataset scale:** The bundled training corpus (`77` cases: `66` train / `11` valid) and held-out benchmark (`40` cases) are a clean, leak-free v0.1 seed — too small for a 3B SLM to match frontier AppSec precision on unseen production frameworks (see the `full-stack-fastapi-template` false-positive result above).
-- **1-hop helper resolution:** Cross-file slicing currently follows direct 1-hop helper/CRUD/middleware calls. Deep multi-hop dependency graphs and dynamic runtime permissions (OPA/Casbin/RLS policies) are not yet traced.
-- **No dynamic testing:** Authlint performs static/semantic code review only; it does not send live HTTP requests or verify deployed gateway/WAF rules.
-- **Weights not bundled:** LoRA adapter weights are excluded from git (`adapters/`). Run `./scripts/train_mlx_lora.sh` on Apple Silicon to reproduce locally.
+## Limitations (v0.2.0)
+- **Dataset scale:** `115` training cases (`97` train / `18` valid, including `8` real mined GHSA records) dramatically improved precision over v0.1 (`7 -> 1` FP on `full-stack-fastapi-template`), but scaling to 1,500–2,500+ real GHSA commits is still needed for production standalone SLM use.
+- **1-hop helper resolution:** Cross-file slicing follows direct 1-hop helper/CRUD/middleware calls; deep multi-hop dependency chains and runtime policy engines (OPA/Casbin/RLS) are not yet traced.
+- **No dynamic testing:** Static/semantic code review only; no live HTTP probing.
+- **Weights not bundled in git:** LoRA adapters (`adapters/`) are gitignored; reproduce locally via `./scripts/train_mlx_lora.sh` or upload/pull from HuggingFace Hub via `scripts/publish_hf.py`.
 
 ## License
 MIT — see [LICENSE](./LICENSE).

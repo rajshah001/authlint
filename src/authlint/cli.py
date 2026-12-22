@@ -16,6 +16,7 @@ from authlint.backends.openai_compat import OpenAICompatBackend
 from authlint.benchmark import run_benchmark
 from authlint.dataset import export_mlx_dataset
 from authlint.formatters import render_json, render_markdown, render_sarif, render_table
+from authlint.miner import DEFAULT_CWES, mine_ghsa_authz_pairs
 from authlint.models import SEVERITY_ORDER, ScanReport
 from authlint.slicer import extract_slices
 
@@ -145,6 +146,29 @@ def _cmd_export_dataset(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_mine_ghsa(args: argparse.Namespace) -> int:
+    cwes = [c.strip().upper() for c in args.cwes.split(",") if c.strip()]
+    try:
+        pairs = mine_ghsa_authz_pairs(
+            cwes=cwes,
+            limit=args.limit,
+            per_cwe_pages=args.pages,
+            bench_path=args.exclude_bench or None,
+        )
+        out_path = Path(args.out)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps(pairs, indent=2) + "\n", encoding="utf-8")
+    except Exception as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    vuln_cnt = sum(1 for p in pairs if p.get("vulnerable"))
+    print(
+        f"Mined {len(pairs)} GHSA records "
+        f"({vuln_cnt} vuln / {len(pairs) - vuln_cnt} fix) -> {out_path}"
+    )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="authlint",
@@ -193,6 +217,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_exp.add_argument("--out-dir", default="data/generated")
     p_exp.add_argument("--valid-ratio", type=float, default=0.15)
     p_exp.add_argument("--seed", type=int, default=42)
+
+    p_mine = sub.add_parser(
+        "mine-ghsa", help="Mine real GHSA authorization fix commits into training pairs."
+    )
+    p_mine.add_argument("--cwes", default=",".join(DEFAULT_CWES))
+    p_mine.add_argument("--limit", type=int, default=80)
+    p_mine.add_argument("--pages", type=int, default=2)
+    p_mine.add_argument("--exclude-bench", default="data/authz_bench.json")
+    p_mine.add_argument("--out", default="data/ghsa_mined.json")
     return parser
 
 
@@ -205,6 +238,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_slice(args)
     if args.command == "bench":
         return _cmd_bench(args)
+    if args.command == "mine-ghsa":
+        return _cmd_mine_ghsa(args)
     return _cmd_export_dataset(args)
 
 

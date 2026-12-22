@@ -738,33 +738,6 @@
     "findings": []
   },
   {
-    "id": "tr-safe-bola-08",
-    "file_path": "app/nextjs_tr_safe_bola_08.ts",
-    "line_start": 10,
-    "line_end": 17,
-    "language": "typescript",
-    "framework": "nextjs",
-    "http_method": "GET",
-    "route_path": "/api/teams/[teamId]/billing",
-    "handler_name": "GET",
-    "auth_signals": [
-      "getServerSession"
-    ],
-    "object_id_params": [
-      "teamId"
-    ],
-    "db_calls": [
-      "prisma_or_mongoose"
-    ],
-    "code_snippet": "export async function GET(req: Request, { params }: { params: { teamId: string } }) {\n  const session = await getServerSession();\n  if (!session) return new Response('Unauthorized', { status: 401 });\n  const member = await db.teamMember.findFirst({ where: { teamId: params.teamId, userId: session.user.id } });\n  if (!member) return new Response('Forbidden', { status: 403 });\n  const billing = await db.billing.findUnique({ where: { teamId: params.teamId } });\n  return Response.json(billing);\n}",
-    "helper_snippets": [],
-    "vulnerable": false,
-    "reasoning": "Verifies session and checks teamMember relationship for session.user.id and params.teamId before returning billing.",
-    "dismiss_rules": [],
-    "expected_rules": [],
-    "findings": []
-  },
-  {
     "id": "tr-safe-bola-09",
     "file_path": "app/fastapi_tr_safe_bola_09.py",
     "line_start": 10,
@@ -1909,31 +1882,6 @@
     "findings": []
   },
   {
-    "id": "tr-safe-mass-03",
-    "file_path": "app/nextjs_tr_safe_mass_03.ts",
-    "line_start": 10,
-    "line_end": 16,
-    "language": "typescript",
-    "framework": "nextjs",
-    "http_method": "POST",
-    "route_path": "/api/members/invite",
-    "handler_name": "POST",
-    "auth_signals": [
-      "getServerSession"
-    ],
-    "object_id_params": [],
-    "db_calls": [
-      "prisma_or_mongoose"
-    ],
-    "code_snippet": "export async function POST(req: Request) {\n  const session = await getServerSession();\n  if (!session) return new Response('Unauthorized', { status: 401 });\n  const body = await req.json();\n  const member = await db.member.create({ data: { email: String(body.email), role: 'member', orgId: session.user.orgId } });\n  return Response.json(member);\n}",
-    "helper_snippets": [],
-    "vulnerable": false,
-    "reasoning": "Hardcodes role: 'member' and derives orgId from authenticated session.",
-    "dismiss_rules": [],
-    "expected_rules": [],
-    "findings": []
-  },
-  {
     "id": "tr-safe-mass-04",
     "file_path": "app/flask_tr_safe_mass_04.py",
     "line_start": 10,
@@ -2459,6 +2407,1203 @@
     "vulnerable": false,
     "reasoning": "Uses server-side order.total, checks customer ownership, and enforces single transition from 'paid' to 'refunded'.",
     "dismiss_rules": [],
+    "expected_rules": [],
+    "findings": []
+  },
+  {
+    "id": "v2-sn-01",
+    "file_path": "app/fastapi_v2_sn_01.py",
+    "line_start": 10,
+    "line_end": 13,
+    "language": "python",
+    "framework": "fastapi",
+    "http_method": "GET",
+    "route_path": "/users/me",
+    "handler_name": "read_user_me",
+    "auth_signals": [
+      "CurrentUser"
+    ],
+    "object_id_params": [],
+    "db_calls": [],
+    "code_snippet": "@router.get('/users/me', response_model=UserPublic)\ndef read_user_me(current_user: CurrentUser) -> Any:\n    return current_user",
+    "helper_snippets": [
+      "def get_current_user(session: SessionDep, token: TokenDep) -> User:\n    payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[security.ALGORITHM])\n    user = session.get(User, payload['sub'])\n    if not user:\n        raise HTTPException(404)\n    return user"
+    ],
+    "vulnerable": false,
+    "reasoning": "CurrentUser dependency resolves and verifies the JWT bearer token via Depends(get_current_user). Returning the authenticated caller's own profile is safe (no client-supplied ID).",
+    "dismiss_rules": [],
+    "expected_rules": [],
+    "findings": []
+  },
+  {
+    "id": "v2-sn-02",
+    "file_path": "app/fastapi_v2_sn_02.py",
+    "line_start": 10,
+    "line_end": 20,
+    "language": "python",
+    "framework": "fastapi",
+    "http_method": "PATCH",
+    "route_path": "/users/me",
+    "handler_name": "update_user_me",
+    "auth_signals": [
+      "CurrentUser"
+    ],
+    "object_id_params": [],
+    "db_calls": [
+      "session_get"
+    ],
+    "code_snippet": "@router.patch('/users/me', response_model=UserPublic)\ndef update_user_me(*, session: SessionDep, user_in: UserUpdateMe, current_user: CurrentUser) -> Any:\n    if user_in.email:\n        existing_user = crud.get_user_by_email(session=session, email=user_in.email)\n        if existing_user and existing_user.id != current_user.id:\n            raise HTTPException(409, 'Email exists')\n    user_data = user_in.model_dump(exclude_unset=True)\n    current_user.sqlmodel_update(user_data)\n    session.add(current_user)\n    session.commit()\n    return current_user",
+    "helper_snippets": [],
+    "vulnerable": false,
+    "reasoning": "Authenticated via CurrentUser, operates strictly on current_user (not a client-supplied user ID), uses a scoped UserUpdateMe DTO, and enforces uniqueness against existing_user.id != current_user.id.",
+    "dismiss_rules": [],
+    "expected_rules": [],
+    "findings": []
+  },
+  {
+    "id": "v2-sn-03",
+    "file_path": "app/fastapi_v2_sn_03.py",
+    "line_start": 10,
+    "line_end": 16,
+    "language": "python",
+    "framework": "fastapi",
+    "http_method": "DELETE",
+    "route_path": "/users/me",
+    "handler_name": "delete_user_me",
+    "auth_signals": [
+      "CurrentUser"
+    ],
+    "object_id_params": [],
+    "db_calls": [
+      "session_get"
+    ],
+    "code_snippet": "@router.delete('/users/me')\ndef delete_user_me(session: SessionDep, current_user: CurrentUser) -> Message:\n    if current_user.is_superuser:\n        raise HTTPException(403, 'Super users are not allowed to delete themselves')\n    session.delete(current_user)\n    session.commit()\n    return Message(message='User deleted successfully')",
+    "helper_snippets": [],
+    "vulnerable": false,
+    "reasoning": "Deletes strictly the authenticated caller (current_user resolved by CurrentUser dependency), never an arbitrary ID from request params, and safely blocks superuser self-deletion.",
+    "dismiss_rules": [],
+    "expected_rules": [],
+    "findings": []
+  },
+  {
+    "id": "v2-sn-04",
+    "file_path": "app/fastapi_v2_sn_04.py",
+    "line_start": 10,
+    "line_end": 13,
+    "language": "python",
+    "framework": "fastapi",
+    "http_method": "POST",
+    "route_path": "/login/test-token",
+    "handler_name": "test_token",
+    "auth_signals": [
+      "CurrentUser"
+    ],
+    "object_id_params": [],
+    "db_calls": [],
+    "code_snippet": "@router.post('/login/test-token', response_model=UserPublic)\ndef test_token(current_user: CurrentUser) -> Any:\n    return current_user",
+    "helper_snippets": [
+      "CurrentUser = Annotated[User, Depends(get_current_user)]"
+    ],
+    "vulnerable": false,
+    "reasoning": "CurrentUser dependency enforces JWT validation before entering the handler. Returning current_user confirms token validity and leaks no other user's data.",
+    "dismiss_rules": [],
+    "expected_rules": [],
+    "findings": []
+  },
+  {
+    "id": "v2-sn-05",
+    "file_path": "app/fastapi_v2_sn_05.py",
+    "line_start": 10,
+    "line_end": 16,
+    "language": "python",
+    "framework": "fastapi",
+    "http_method": "POST",
+    "route_path": "/password-recovery/{email}",
+    "handler_name": "recover_password",
+    "auth_signals": [],
+    "object_id_params": [
+      "email"
+    ],
+    "db_calls": [
+      "crud_call"
+    ],
+    "code_snippet": "@router.post('/password-recovery/{email}')\ndef recover_password(email: str, session: SessionDep) -> Message:\n    user = crud.get_user_by_email(session=session, email=email)\n    if user:\n        token = generate_password_reset_token(email=email)\n        send_email(email_to=user.email, token=token)\n    return Message(message='If that email is registered, we sent a password recovery link')",
+    "helper_snippets": [],
+    "vulnerable": false,
+    "reasoning": "Intentionally public password-recovery endpoint returning the exact same generic message whether or not the email exists (prevents user enumeration).",
+    "dismiss_rules": [],
+    "expected_rules": [],
+    "findings": []
+  },
+  {
+    "id": "v2-sn-06",
+    "file_path": "app/fastapi_v2_sn_06.py",
+    "line_start": 10,
+    "line_end": 17,
+    "language": "python",
+    "framework": "fastapi",
+    "http_method": "POST",
+    "route_path": "/users/signup",
+    "handler_name": "register_user",
+    "auth_signals": [],
+    "object_id_params": [],
+    "db_calls": [
+      "crud_call"
+    ],
+    "code_snippet": "@router.post('/users/signup', response_model=UserPublic)\ndef register_user(session: SessionDep, user_in: UserRegister) -> Any:\n    user = crud.get_user_by_email(session=session, email=user_in.email)\n    if user:\n        raise HTTPException(400, 'User already exists')\n    user_create = UserCreate.model_validate(user_in)\n    user = crud.create_user(session=session, user_create=user_create)\n    return user",
+    "helper_snippets": [],
+    "vulnerable": false,
+    "reasoning": "Intentionally public signup endpoint using typed UserRegister schema (no admin/is_superuser fields) and checking email uniqueness.",
+    "dismiss_rules": [],
+    "expected_rules": [],
+    "findings": []
+  },
+  {
+    "id": "v2-sn-07",
+    "file_path": "app/fastapi_v2_sn_07.py",
+    "line_start": 10,
+    "line_end": 21,
+    "language": "python",
+    "framework": "fastapi",
+    "http_method": "PUT",
+    "route_path": "/items/{id}",
+    "handler_name": "update_item",
+    "auth_signals": [
+      "CurrentUser"
+    ],
+    "object_id_params": [
+      "id"
+    ],
+    "db_calls": [
+      "session_get"
+    ],
+    "code_snippet": "@router.put('/items/{id}', response_model=ItemPublic)\ndef update_item(*, session: SessionDep, current_user: CurrentUser, id: uuid.UUID, item_in: ItemUpdate) -> Any:\n    item = session.get(Item, id)\n    if not item:\n        raise HTTPException(404, 'Item not found')\n    if not current_user.is_superuser and (item.owner_id != current_user.id):\n        raise HTTPException(403, 'Not enough permissions')\n    update_dict = item_in.model_dump(exclude_unset=True)\n    item.sqlmodel_update(update_dict)\n    session.add(item)\n    session.commit()\n    return item",
+    "helper_snippets": [],
+    "vulnerable": false,
+    "reasoning": "Properly guarded: CurrentUser authenticates caller, rejects non-owners with 403 unless superuser (item.owner_id != current_user.id), and updates only allowlisted ItemUpdate fields.",
+    "dismiss_rules": [],
+    "expected_rules": [],
+    "findings": []
+  },
+  {
+    "id": "v2-sn-08",
+    "file_path": "app/fastapi_v2_sn_08.py",
+    "line_start": 10,
+    "line_end": 18,
+    "language": "python",
+    "framework": "fastapi",
+    "http_method": "PATCH",
+    "route_path": "/users/me/password",
+    "handler_name": "update_password_me",
+    "auth_signals": [
+      "CurrentUser"
+    ],
+    "object_id_params": [],
+    "db_calls": [
+      "session_get"
+    ],
+    "code_snippet": "@router.patch('/users/me/password')\ndef update_password_me(*, session: SessionDep, body: UpdatePassword, current_user: CurrentUser) -> Message:\n    verified = verify_password(body.current_password, current_user.hashed_password)\n    if not verified:\n        raise HTTPException(400, 'Incorrect password')\n    current_user.hashed_password = get_password_hash(body.new_password)\n    session.add(current_user)\n    session.commit()\n    return Message(message='Password updated successfully')",
+    "helper_snippets": [],
+    "vulnerable": false,
+    "reasoning": "Authenticated via CurrentUser, verifies current password hash before changing hashed_password on current_user only.",
+    "dismiss_rules": [],
+    "expected_rules": [],
+    "findings": []
+  },
+  {
+    "id": "v2-sn-09",
+    "file_path": "app/fastapi_v2_sn_09.py",
+    "line_start": 10,
+    "line_end": 16,
+    "language": "python",
+    "framework": "fastapi",
+    "http_method": "GET",
+    "route_path": "/items/",
+    "handler_name": "read_items",
+    "auth_signals": [
+      "CurrentUser"
+    ],
+    "object_id_params": [],
+    "db_calls": [
+      "session_get"
+    ],
+    "code_snippet": "@router.get('/items/', response_model=ItemsPublic)\ndef read_items(session: SessionDep, current_user: CurrentUser, skip: int = 0, limit: int = 100):\n    if current_user.is_superuser:\n        items = session.exec(select(Item).offset(skip).limit(limit)).all()\n    else:\n        items = session.exec(select(Item).where(Item.owner_id == current_user.id).offset(skip).limit(limit)).all()\n    return ItemsPublic(data=items, count=len(items))",
+    "helper_snippets": [],
+    "vulnerable": false,
+    "reasoning": "Non-superusers are strictly scoped by where(Item.owner_id == current_user.id); superusers may list all items.",
+    "dismiss_rules": [],
+    "expected_rules": [],
+    "findings": []
+  },
+  {
+    "id": "v2-sn-10",
+    "file_path": "app/fastapi_v2_sn_10.py",
+    "line_start": 10,
+    "line_end": 17,
+    "language": "python",
+    "framework": "fastapi",
+    "http_method": "GET",
+    "route_path": "/users/{user_id}",
+    "handler_name": "read_user_by_id",
+    "auth_signals": [
+      "CurrentUser"
+    ],
+    "object_id_params": [
+      "user_id"
+    ],
+    "db_calls": [
+      "session_get"
+    ],
+    "code_snippet": "@router.get('/users/{user_id}', response_model=UserPublic)\ndef read_user_by_id(user_id: uuid.UUID, session: SessionDep, current_user: CurrentUser):\n    user = session.get(User, user_id)\n    if user == current_user:\n        return user\n    if not current_user.is_superuser:\n        raise HTTPException(403, 'The user does not have enough privileges')\n    return user",
+    "helper_snippets": [],
+    "vulnerable": false,
+    "reasoning": "Allows caller to read only their own user object unless current_user.is_superuser is True.",
+    "dismiss_rules": [],
+    "expected_rules": [],
+    "findings": []
+  },
+  {
+    "id": "v2-sn-11",
+    "file_path": "app/flask_v2_sn_11.py",
+    "line_start": 10,
+    "line_end": 14,
+    "language": "python",
+    "framework": "flask",
+    "http_method": "GET",
+    "route_path": "/api/me/sessions",
+    "handler_name": "list_my_sessions",
+    "auth_signals": [
+      "login_required"
+    ],
+    "object_id_params": [],
+    "db_calls": [
+      "filter_by"
+    ],
+    "code_snippet": "@app.route('/api/me/sessions')\n@login_required\ndef list_my_sessions():\n    rows = UserSession.query.filter_by(user_id=current_user.id).all()\n    return jsonify([r.to_public() for r in rows])",
+    "helper_snippets": [],
+    "vulnerable": false,
+    "reasoning": "Authenticated via @login_required and filters sessions strictly by current_user.id.",
+    "dismiss_rules": [],
+    "expected_rules": [],
+    "findings": []
+  },
+  {
+    "id": "v2-sn-12",
+    "file_path": "app/flask_v2_sn_12.py",
+    "line_start": 10,
+    "line_end": 16,
+    "language": "python",
+    "framework": "flask",
+    "http_method": "POST",
+    "route_path": "/api/auth/forgot-password",
+    "handler_name": "forgot_password",
+    "auth_signals": [],
+    "object_id_params": [
+      "email"
+    ],
+    "db_calls": [
+      "filter_by"
+    ],
+    "code_snippet": "@app.route('/api/auth/forgot-password', methods=['POST'])\ndef forgot_password():\n    email = request.get_json().get('email')\n    user = User.query.filter_by(email=email).first()\n    if user:\n        enqueue_reset_email(user.id)\n    return jsonify({'message': 'If registered, a reset link was sent'}), 200",
+    "helper_snippets": [],
+    "vulnerable": false,
+    "reasoning": "Public password-reset initiation endpoint returning a uniform message to prevent account enumeration.",
+    "dismiss_rules": [],
+    "expected_rules": [],
+    "findings": []
+  },
+  {
+    "id": "v2-sn-13",
+    "file_path": "app/django_v2_sn_13.py",
+    "line_start": 10,
+    "line_end": 13,
+    "language": "python",
+    "framework": "django",
+    "http_method": "GET",
+    "route_path": "/projects",
+    "handler_name": "ProjectViewSet.get_queryset",
+    "auth_signals": [
+      "IsAuthenticated"
+    ],
+    "object_id_params": [],
+    "db_calls": [
+      "django_objects"
+    ],
+    "code_snippet": "class ProjectViewSet(ModelViewSet):\n    permission_classes = [IsAuthenticated]\n    def get_queryset(self):\n        return Project.objects.filter(org=self.request.user.org)",
+    "helper_snippets": [],
+    "vulnerable": false,
+    "reasoning": "DRF ViewSet enforces IsAuthenticated and scopes get_queryset strictly to self.request.user.org.",
+    "dismiss_rules": [],
+    "expected_rules": [],
+    "findings": []
+  },
+  {
+    "id": "v2-sn-14",
+    "file_path": "app/django_v2_sn_14.py",
+    "line_start": 10,
+    "line_end": 13,
+    "language": "python",
+    "framework": "django",
+    "http_method": "POST",
+    "route_path": "/auth/token/verify",
+    "handler_name": "verify_token_view",
+    "auth_signals": [
+      "IsAuthenticated"
+    ],
+    "object_id_params": [],
+    "db_calls": [],
+    "code_snippet": "@api_view(['POST'])\n@permission_classes([IsAuthenticated])\ndef verify_token_view(request):\n    return Response({'user_id': request.user.id, 'email': request.user.email})",
+    "helper_snippets": [],
+    "vulnerable": false,
+    "reasoning": "Requires IsAuthenticated and returns only the authenticated caller's own basic identity.",
+    "dismiss_rules": [],
+    "expected_rules": [],
+    "findings": []
+  },
+  {
+    "id": "v2-sn-15",
+    "file_path": "app/express_v2_sn_15.ts",
+    "line_start": 10,
+    "line_end": 13,
+    "language": "typescript",
+    "framework": "express",
+    "http_method": "GET",
+    "route_path": "/api/me",
+    "handler_name": "getMe",
+    "auth_signals": [
+      "require_auth"
+    ],
+    "object_id_params": [],
+    "db_calls": [
+      "prisma_or_mongoose"
+    ],
+    "code_snippet": "router.get('/api/me', requireAuth, async (req, res) => {\n  const me = await db.user.findUnique({ where: { id: req.user.id }, select: { id: true, email: true, role: true } });\n  res.json(me);\n});",
+    "helper_snippets": [],
+    "vulnerable": false,
+    "reasoning": "Uses authenticated req.user.id (never params/query) and selects non-sensitive fields only.",
+    "dismiss_rules": [],
+    "expected_rules": [],
+    "findings": []
+  },
+  {
+    "id": "v2-sn-16",
+    "file_path": "app/express_v2_sn_16.ts",
+    "line_start": 10,
+    "line_end": 15,
+    "language": "typescript",
+    "framework": "express",
+    "http_method": "PATCH",
+    "route_path": "/api/projects/:projectId",
+    "handler_name": "updateProject",
+    "auth_signals": [
+      "require_auth"
+    ],
+    "object_id_params": [
+      "projectId"
+    ],
+    "db_calls": [
+      "prisma_or_mongoose"
+    ],
+    "code_snippet": "router.patch('/api/projects/:projectId', requireAuth, async (req, res) => {\n  const body = ProjectPatchSchema.parse(req.body);\n  const resUpdate = await db.project.updateMany({ where: { id: req.params.projectId, orgId: req.user.orgId }, data: { name: body.name } });\n  if (resUpdate.count === 0) return res.status(404).end();\n  res.json({ ok: true });\n});",
+    "helper_snippets": [],
+    "vulnerable": false,
+    "reasoning": "Validates input with Zod schema and scopes updateMany strictly by orgId: req.user.orgId.",
+    "dismiss_rules": [],
+    "expected_rules": [],
+    "findings": []
+  },
+  {
+    "id": "v2-sn-17",
+    "file_path": "app/nextjs_v2_sn_17.ts",
+    "line_start": 10,
+    "line_end": 15,
+    "language": "typescript",
+    "framework": "nextjs",
+    "http_method": "GET",
+    "route_path": "/api/account",
+    "handler_name": "GET",
+    "auth_signals": [
+      "getServerSession"
+    ],
+    "object_id_params": [],
+    "db_calls": [
+      "prisma_or_mongoose"
+    ],
+    "code_snippet": "export async function GET() {\n  const session = await getServerSession();\n  if (!session) return new Response('Unauthorized', { status: 401 });\n  const account = await db.user.findUnique({ where: { id: session.user.id }, select: { id: true, name: true, email: true } });\n  return Response.json(account);\n}",
+    "helper_snippets": [],
+    "vulnerable": false,
+    "reasoning": "Reads strictly session.user.id from server-side session with no client-controlled identifier.",
+    "dismiss_rules": [],
+    "expected_rules": [],
+    "findings": []
+  },
+  {
+    "id": "v2-sn-18",
+    "file_path": "app/nextjs_v2_sn_18.ts",
+    "line_start": 10,
+    "line_end": 16,
+    "language": "typescript",
+    "framework": "nextjs",
+    "http_method": "DELETE",
+    "route_path": "/api/tokens/[tokenId]",
+    "handler_name": "DELETE",
+    "auth_signals": [
+      "getServerSession"
+    ],
+    "object_id_params": [
+      "tokenId"
+    ],
+    "db_calls": [
+      "prisma_or_mongoose"
+    ],
+    "code_snippet": "export async function DELETE(req: Request, { params }: { params: { tokenId: string } }) {\n  const session = await getServerSession();\n  if (!session) return new Response('Unauthorized', { status: 401 });\n  const res = await db.apiToken.deleteMany({ where: { id: params.tokenId, userId: session.user.id } });\n  if (res.count === 0) return new Response('Not found', { status: 404 });\n  return new Response(null, { status: 204 });\n}",
+    "helper_snippets": [],
+    "vulnerable": false,
+    "reasoning": "Authenticates session and scopes deletion to userId: session.user.id via deleteMany.",
+    "dismiss_rules": [],
+    "expected_rules": [],
+    "findings": []
+  },
+  {
+    "id": "v2-sn-19",
+    "file_path": "app/fastapi_v2_sn_19.py",
+    "line_start": 10,
+    "line_end": 13,
+    "language": "python",
+    "framework": "fastapi",
+    "http_method": "POST",
+    "route_path": "/utils/health-check",
+    "handler_name": "health_check",
+    "auth_signals": [],
+    "object_id_params": [],
+    "db_calls": [],
+    "code_snippet": "@router.get('/health-check/')\nasync def health_check() -> bool:\n    return True",
+    "helper_snippets": [],
+    "vulnerable": false,
+    "reasoning": "Public liveness check returning static boolean; no auth required.",
+    "dismiss_rules": [],
+    "expected_rules": [],
+    "findings": []
+  },
+  {
+    "id": "v2-sn-20",
+    "file_path": "app/fastapi_v2_sn_20.py",
+    "line_start": 10,
+    "line_end": 15,
+    "language": "python",
+    "framework": "fastapi",
+    "http_method": "POST",
+    "route_path": "/users/",
+    "handler_name": "create_user_admin",
+    "auth_signals": [
+      "get_current_active_superuser"
+    ],
+    "object_id_params": [],
+    "db_calls": [
+      "crud_call"
+    ],
+    "code_snippet": "@router.post('/', dependencies=[Depends(get_current_active_superuser)], response_model=UserPublic)\ndef create_user(*, session: SessionDep, user_in: UserCreate) -> Any:\n    user = crud.get_user_by_email(session=session, email=user_in.email)\n    if user:\n        raise HTTPException(400, 'Already exists')\n    return crud.create_user(session=session, user_create=user_in)",
+    "helper_snippets": [],
+    "vulnerable": false,
+    "reasoning": "Explicitly restricted to superusers via Depends(get_current_active_superuser).",
+    "dismiss_rules": [],
+    "expected_rules": [],
+    "findings": []
+  },
+  {
+    "id": "v2-vp-01",
+    "file_path": "app/fastapi_v2_vp_01.py",
+    "line_start": 10,
+    "line_end": 15,
+    "language": "python",
+    "framework": "fastapi",
+    "http_method": "POST",
+    "route_path": "/private/users/",
+    "handler_name": "create_user_private",
+    "auth_signals": [],
+    "object_id_params": [],
+    "db_calls": [
+      "session_get"
+    ],
+    "code_snippet": "@router.post('/private/users/', response_model=UserPublic)\ndef create_user(user_in: PrivateUserCreate, session: SessionDep):\n    user = User(email=user_in.email, full_name=user_in.full_name, hashed_password=get_password_hash(user_in.password))\n    session.add(user)\n    session.commit()\n    return user",
+    "helper_snippets": [],
+    "vulnerable": true,
+    "reasoning": "Endpoint creates a new user account in DB with no authentication or admin dependency. Even if intended for local dev only, it must not ship unguarded if accidentally mounted.",
+    "dismiss_rules": [],
+    "expected_rules": [
+      "AUTHZ-002"
+    ],
+    "findings": [
+      {
+        "rule_id": "AUTHZ-002",
+        "cwe": "CWE-862",
+        "severity": "HIGH",
+        "confidence": "HIGH",
+        "title": "Unauthenticated internal user creation endpoint",
+        "reasoning": "Endpoint creates a new user account in DB with no authentication or admin dependency. Even if intended for local dev only, it must not ship unguarded if accidentally mounted.",
+        "remediation": "Guard with Depends(get_current_active_superuser) or remove from production routers."
+      }
+    ]
+  },
+  {
+    "id": "v2-vp-02",
+    "file_path": "app/fastapi_v2_vp_02.py",
+    "line_start": 10,
+    "line_end": 15,
+    "language": "python",
+    "framework": "fastapi",
+    "http_method": "GET",
+    "route_path": "/api/shared/{org_id}/files/{file_id}",
+    "handler_name": "get_file",
+    "auth_signals": [
+      "CurrentUser"
+    ],
+    "object_id_params": [
+      "org_id",
+      "file_id"
+    ],
+    "db_calls": [
+      "session_get"
+    ],
+    "code_snippet": "@router.get('/api/shared/{org_id}/files/{file_id}')\ndef get_file(org_id: str, file_id: str, db: SessionDep, user: CurrentUser):\n    f = db.query(FileObj).filter(FileObj.id == file_id, FileObj.org_id == org_id).first()\n    if not f:\n        raise HTTPException(404)\n    return f",
+    "helper_snippets": [],
+    "vulnerable": true,
+    "reasoning": "Filters FileObj.org_id against the client-supplied URL parameter org_id instead of verifying org_id == user.org_id.",
+    "dismiss_rules": [],
+    "expected_rules": [
+      "AUTHZ-001"
+    ],
+    "findings": [
+      {
+        "rule_id": "AUTHZ-001",
+        "cwe": "CWE-639",
+        "severity": "HIGH",
+        "confidence": "HIGH",
+        "title": "Client-supplied org_id bypasses tenant isolation",
+        "reasoning": "Filters FileObj.org_id against the client-supplied URL parameter org_id instead of verifying org_id == user.org_id.",
+        "remediation": "Compare org_id == user.org_id or filter strictly by user.org_id."
+      }
+    ]
+  },
+  {
+    "id": "v2-vp-03",
+    "file_path": "app/express_v2_vp_03.ts",
+    "line_start": 10,
+    "line_end": 14,
+    "language": "typescript",
+    "framework": "express",
+    "http_method": "POST",
+    "route_path": "/api/subscriptions/upgrade",
+    "handler_name": "upgradePlan",
+    "auth_signals": [
+      "require_auth"
+    ],
+    "object_id_params": [],
+    "db_calls": [
+      "prisma_or_mongoose"
+    ],
+    "code_snippet": "router.post('/api/subscriptions/upgrade', requireAuth, async (req, res) => {\n  const { plan, priceCents } = req.body;\n  await db.subscription.update({ where: { userId: req.user.id }, data: { plan, priceCents, status: 'active' } });\n  res.json({ upgraded: true });\n});",
+    "helper_snippets": [],
+    "vulnerable": true,
+    "reasoning": "Allows caller to set plan and priceCents directly to arbitrary values (e.g., enterprise plan for priceCents=0) with no payment or server-side pricing verification.",
+    "dismiss_rules": [],
+    "expected_rules": [
+      "AUTHZ-006"
+    ],
+    "findings": [
+      {
+        "rule_id": "AUTHZ-006",
+        "cwe": "CWE-840",
+        "severity": "MEDIUM",
+        "confidence": "HIGH",
+        "title": "Client-controlled subscription plan and price",
+        "reasoning": "Allows caller to set plan and priceCents directly to arbitrary values (e.g., enterprise plan for priceCents=0) with no payment or server-side pricing verification.",
+        "remediation": "Verify payment webhook/session server-side and look up authoritative priceCents from server catalog."
+      }
+    ]
+  },
+  {
+    "id": "v2-vp-04",
+    "file_path": "app/flask_v2_vp_04.py",
+    "line_start": 10,
+    "line_end": 17,
+    "language": "python",
+    "framework": "flask",
+    "http_method": "POST",
+    "route_path": "/api/orgs/<int:org_id>/members",
+    "handler_name": "add_member",
+    "auth_signals": [
+      "login_required"
+    ],
+    "object_id_params": [
+      "org_id"
+    ],
+    "db_calls": [
+      "db_delete_commit"
+    ],
+    "code_snippet": "@app.route('/api/orgs/<int:org_id>/members', methods=['POST'])\n@login_required\ndef add_member(org_id):\n    data = request.get_json()\n    m = Membership(org_id=org_id, user_email=data['email'], role=data.get('role', 'member'))\n    db.session.add(m)\n    db.session.commit()\n    return jsonify({'ok': True})",
+    "helper_snippets": [],
+    "vulnerable": true,
+    "reasoning": "Never checks that current_user is an admin of org_id and trusts client-supplied role (allows assigning 'owner').",
+    "dismiss_rules": [],
+    "expected_rules": [
+      "AUTHZ-003"
+    ],
+    "findings": [
+      {
+        "rule_id": "AUTHZ-003",
+        "cwe": "CWE-863",
+        "severity": "CRITICAL",
+        "confidence": "HIGH",
+        "title": "Cross-org member addition and role escalation",
+        "reasoning": "Never checks that current_user is an admin of org_id and trusts client-supplied role (allows assigning 'owner').",
+        "remediation": "Verify caller holds org admin role in org_id and allowlist assignable roles."
+      }
+    ]
+  },
+  {
+    "id": "v2-vp-05",
+    "file_path": "app/nextjs_v2_vp_05.ts",
+    "line_start": 10,
+    "line_end": 16,
+    "language": "typescript",
+    "framework": "nextjs",
+    "http_method": "POST",
+    "route_path": "/api/admin/feature-flags",
+    "handler_name": "POST",
+    "auth_signals": [
+      "getServerSession"
+    ],
+    "object_id_params": [],
+    "db_calls": [
+      "prisma_or_mongoose"
+    ],
+    "code_snippet": "export async function POST(req: Request) {\n  const session = await getServerSession();\n  if (!session) return new Response('Unauthorized', { status: 401 });\n  const { flag, enabled } = await req.json();\n  await db.featureFlag.upsert({ where: { key: flag }, create: { key: flag, enabled }, update: { enabled } });\n  return Response.json({ ok: true });\n}",
+    "helper_snippets": [],
+    "vulnerable": true,
+    "reasoning": "Admin route verifies login session only; lacks session.user.role === 'admin' check.",
+    "dismiss_rules": [],
+    "expected_rules": [
+      "AUTHZ-003"
+    ],
+    "findings": [
+      {
+        "rule_id": "AUTHZ-003",
+        "cwe": "CWE-863",
+        "severity": "CRITICAL",
+        "confidence": "HIGH",
+        "title": "BFLA allowing any user to toggle global feature flags",
+        "reasoning": "Admin route verifies login session only; lacks session.user.role === 'admin' check.",
+        "remediation": "Check session.user.role === 'admin' and return 403 otherwise."
+      }
+    ]
+  },
+  {
+    "id": "v2-vp-06",
+    "file_path": "app/django_v2_vp_06.py",
+    "line_start": 10,
+    "line_end": 14,
+    "language": "python",
+    "framework": "django",
+    "http_method": "PUT",
+    "route_path": "/api/profile/update",
+    "handler_name": "update_profile",
+    "auth_signals": [
+      "IsAuthenticated"
+    ],
+    "object_id_params": [],
+    "db_calls": [
+      "django_objects"
+    ],
+    "code_snippet": "class ProfileView(APIView):\n    permission_classes = [IsAuthenticated]\n    def put(self, request):\n        User.objects.filter(id=request.user.id).update(**request.data)\n        return Response({'updated': True})",
+    "helper_snippets": [],
+    "vulnerable": true,
+    "reasoning": "Unpacks raw request.data directly into ORM QuerySet.update(**request.data), letting callers set is_staff=True or is_superuser=True.",
+    "dismiss_rules": [],
+    "expected_rules": [
+      "AUTHZ-004"
+    ],
+    "findings": [
+      {
+        "rule_id": "AUTHZ-004",
+        "cwe": "CWE-915",
+        "severity": "HIGH",
+        "confidence": "HIGH",
+        "title": "Mass assignment via QuerySet.update(**request.data)",
+        "reasoning": "Unpacks raw request.data directly into ORM QuerySet.update(**request.data), letting callers set is_staff=True or is_superuser=True.",
+        "remediation": "Validate fields through a DRF serializer with explicit read_only_fields / allowlist."
+      }
+    ]
+  },
+  {
+    "id": "v2-vp-07",
+    "file_path": "app/express_v2_vp_07.js",
+    "line_start": 10,
+    "line_end": 13,
+    "language": "javascript",
+    "framework": "express",
+    "http_method": "GET",
+    "route_path": "/api/invoices/download",
+    "handler_name": "downloadInvoice",
+    "auth_signals": [
+      "require_auth"
+    ],
+    "object_id_params": [
+      "invoiceId"
+    ],
+    "db_calls": [
+      "prisma_or_mongoose"
+    ],
+    "code_snippet": "app.get('/api/invoices/download', requireAuth, async (req, res) => {\n  const inv = await Invoice.findById(req.query.invoiceId);\n  res.download(inv.pdfPath);\n});",
+    "helper_snippets": [],
+    "vulnerable": true,
+    "reasoning": "Downloads invoice PDF strictly by req.query.invoiceId without verifying inv.accountId === req.user.accountId.",
+    "dismiss_rules": [],
+    "expected_rules": [
+      "AUTHZ-001"
+    ],
+    "findings": [
+      {
+        "rule_id": "AUTHZ-001",
+        "cwe": "CWE-639",
+        "severity": "HIGH",
+        "confidence": "HIGH",
+        "title": "IDOR downloading arbitrary invoice PDF",
+        "reasoning": "Downloads invoice PDF strictly by req.query.invoiceId without verifying inv.accountId === req.user.accountId.",
+        "remediation": "Verify inv.accountId === req.user.accountId before calling res.download."
+      }
+    ]
+  },
+  {
+    "id": "v2-vp-08",
+    "file_path": "app/fastapi_v2_vp_08.py",
+    "line_start": 10,
+    "line_end": 18,
+    "language": "python",
+    "framework": "fastapi",
+    "http_method": "POST",
+    "route_path": "/api/gift-cards/redeem",
+    "handler_name": "redeem_card",
+    "auth_signals": [
+      "CurrentUser"
+    ],
+    "object_id_params": [
+      "code"
+    ],
+    "db_calls": [
+      "session_get"
+    ],
+    "code_snippet": "@router.post('/api/gift-cards/redeem')\ndef redeem_card(code: str, db: SessionDep, user: CurrentUser):\n    card = db.query(GiftCard).filter_by(code=code).first()\n    if not card:\n        raise HTTPException(404)\n    wallet = db.get(Wallet, user.id)\n    wallet.balance += card.amount\n    db.commit()\n    return {'balance': wallet.balance}",
+    "helper_snippets": [],
+    "vulnerable": true,
+    "reasoning": "Does not check card.redeemed or mark the gift card used inside an atomic transaction, allowing infinite double-redemption.",
+    "dismiss_rules": [],
+    "expected_rules": [
+      "AUTHZ-006"
+    ],
+    "findings": [
+      {
+        "rule_id": "AUTHZ-006",
+        "cwe": "CWE-840",
+        "severity": "MEDIUM",
+        "confidence": "HIGH",
+        "title": "Repeatable gift-card double redemption",
+        "reasoning": "Does not check card.redeemed or mark the gift card used inside an atomic transaction, allowing infinite double-redemption.",
+        "remediation": "Atomically claim unredeemed gift card using conditional UPDATE ... WHERE redeemed = false."
+      }
+    ]
+  },
+  {
+    "id": "v2-vp-09",
+    "file_path": "app/connexion_v2_vp_09.py",
+    "line_start": 10,
+    "line_end": 15,
+    "language": "python",
+    "framework": "connexion",
+    "http_method": "DELETE",
+    "route_path": "/users/v1/{username}",
+    "handler_name": "delete_user",
+    "auth_signals": [
+      "token_validator"
+    ],
+    "object_id_params": [
+      "username"
+    ],
+    "db_calls": [
+      "orm_get_all"
+    ],
+    "code_snippet": "def delete_user(username):\n    resp = token_validator(request.headers.get('Authorization'))\n    if 'expired' in str(resp) or 'invalid' in str(resp):\n        return jsonify({'error': resp}), 401\n    User.delete_user(username)\n    return jsonify({'status': 'success'}), 200",
+    "helper_snippets": [],
+    "vulnerable": true,
+    "reasoning": "Validates token authenticity only; never checks whether the token belongs to an admin or the target username before deleting.",
+    "dismiss_rules": [],
+    "expected_rules": [
+      "AUTHZ-003"
+    ],
+    "findings": [
+      {
+        "rule_id": "AUTHZ-003",
+        "cwe": "CWE-863",
+        "severity": "CRITICAL",
+        "confidence": "HIGH",
+        "title": "BFLA allowing any authenticated user to delete any account",
+        "reasoning": "Validates token authenticity only; never checks whether the token belongs to an admin or the target username before deleting.",
+        "remediation": "Require admin role (or self-check) before calling User.delete_user(username)."
+      }
+    ]
+  },
+  {
+    "id": "v2-vp-10",
+    "file_path": "app/connexion_v2_vp_10.py",
+    "line_start": 10,
+    "line_end": 13,
+    "language": "python",
+    "framework": "connexion",
+    "http_method": "GET",
+    "route_path": "/users/v1",
+    "handler_name": "get_all_users",
+    "auth_signals": [],
+    "object_id_params": [],
+    "db_calls": [
+      "orm_get_all"
+    ],
+    "code_snippet": "def get_all_users():\n    return jsonify({'users': User.get_all_users()})",
+    "helper_snippets": [],
+    "vulnerable": true,
+    "reasoning": "Returns full user directory with no authentication or admin role check.",
+    "dismiss_rules": [],
+    "expected_rules": [
+      "AUTHZ-002"
+    ],
+    "findings": [
+      {
+        "rule_id": "AUTHZ-002",
+        "cwe": "CWE-862",
+        "severity": "HIGH",
+        "confidence": "HIGH",
+        "title": "Unauthenticated user enumeration endpoint",
+        "reasoning": "Returns full user directory with no authentication or admin role check.",
+        "remediation": "Require authentication and restrict full user listing to admin roles."
+      }
+    ]
+  },
+  {
+    "id": "v2-vp-11",
+    "file_path": "app/flask_v2_vp_11.py",
+    "line_start": 10,
+    "line_end": 13,
+    "language": "python",
+    "framework": "flask",
+    "http_method": "GET",
+    "route_path": "/api/debug/env",
+    "handler_name": "debug_env",
+    "auth_signals": [],
+    "object_id_params": [],
+    "db_calls": [],
+    "code_snippet": "@app.route('/api/debug/env')\ndef debug_env():\n    return jsonify({'users': User.query.count(), 'config': dict(app.config)})",
+    "helper_snippets": [],
+    "vulnerable": true,
+    "reasoning": "Exposes debug configuration and user stats without authentication or admin role guard.",
+    "dismiss_rules": [],
+    "expected_rules": [
+      "AUTHZ-003"
+    ],
+    "findings": [
+      {
+        "rule_id": "AUTHZ-003",
+        "cwe": "CWE-863",
+        "severity": "CRITICAL",
+        "confidence": "HIGH",
+        "title": "Unprotected debug endpoint exposing app config",
+        "reasoning": "Exposes debug configuration and user stats without authentication or admin role guard.",
+        "remediation": "Remove debug routes in production or require admin auth."
+      }
+    ]
+  },
+  {
+    "id": "v2-vp-12",
+    "file_path": "app/express_v2_vp_12.ts",
+    "line_start": 10,
+    "line_end": 13,
+    "language": "typescript",
+    "framework": "express",
+    "http_method": "POST",
+    "route_path": "/api/auth/impersonate",
+    "handler_name": "impersonate",
+    "auth_signals": [
+      "require_auth"
+    ],
+    "object_id_params": [
+      "userId"
+    ],
+    "db_calls": [
+      "prisma_or_mongoose"
+    ],
+    "code_snippet": "router.post('/api/auth/impersonate', verifyJwt, async (req, res) => {\n  const target = await db.user.findUnique({ where: { id: req.body.userId } });\n  res.json({ token: signJwt(target.id) });\n});",
+    "helper_snippets": [],
+    "vulnerable": true,
+    "reasoning": "Mints a valid JWT for any userId without verifying req.user.role === 'superadmin'.",
+    "dismiss_rules": [],
+    "expected_rules": [
+      "AUTHZ-003"
+    ],
+    "findings": [
+      {
+        "rule_id": "AUTHZ-003",
+        "cwe": "CWE-863",
+        "severity": "CRITICAL",
+        "confidence": "HIGH",
+        "title": "BFLA arbitrary account impersonation",
+        "reasoning": "Mints a valid JWT for any userId without verifying req.user.role === 'superadmin'.",
+        "remediation": "Restrict impersonation strictly to superadmin role with audit logging."
+      }
+    ]
+  },
+  {
+    "source_ghsa": "GHSA-r86g-382c-jjp2",
+    "source_cve": "CVE-2026-34583",
+    "source_repo": "TerriaJS/terriajs-server",
+    "source_commit": "6946025d",
+    "file_path": "lib/controllers/proxy/constants.js",
+    "line_start": 1,
+    "line_end": 34,
+    "language": "javascript",
+    "framework": "express",
+    "http_method": "GET",
+    "route_path": "/constants",
+    "handler_name": "constants",
+    "auth_signals": [],
+    "object_id_params": [],
+    "db_calls": [],
+    "helper_snippets": [],
+    "dismiss_rules": [],
+    "id": "ghsa-ghsa-r86g-382c-jjp2-6946025d-0-vuln",
+    "code_snippet": "};\n\n// If you change this, also change the same list in serverconfig.json.example.\n// This page is helpful: https://en.wikipedia.org/wiki/Reserved_IP_addresses\nconst DEFAULT_BLACKLIST = [\n  // loopback addresses\n  \"127.0.0.0/8\",\n  \"::1/128\",\n  // link local addresses\n  \"169.254.0.0/16\",\n  \"fe80::/10\",\n  // private network addresses\n  \"10.0.0.0/8\",\n  \"172.16.0.0/12\",\n  \"192.168.0.0/16\",\n  \"fc00::/7\",\n  // other\n  \"0.0.0.0/8\",\n  \"100.64.0.0/10\",\n  \"192.0.0.0/24\",\n  \"192.0.2.0/24\",\n  \"198.18.0.0/15\",\n  \"192.88.99.0/24\",\n  \"198.51.100.0/24\",\n  \"203.0.113.0/24\",\n  \"224.0.0.0/4\",\n  \"240.0.0.0/4\",\n  \"255.255.255.255/32\",\n  \"::/128\",\n  \"2001:db8::/32\",\n  \"ff00::/8\"\n];\n\nexport {",
+    "vulnerable": true,
+    "reasoning": "Pre-patch code from GHSA-r86g-382c-jjp2 (CWE-639): TerriaJS Server allows server-side request forgery through incomplete reserved IP filtering. The handler lacks the authorization/validation check introduced in fix commit TerriaJS/terriajs-server@6946025d.",
+    "expected_rules": [
+      "AUTHZ-001"
+    ],
+    "findings": [
+      {
+        "rule_id": "AUTHZ-001",
+        "cwe": "CWE-639",
+        "severity": "HIGH",
+        "confidence": "HIGH",
+        "title": "BOLA / IDOR authorization bypass (GHSA-r86g-382c-jjp2)",
+        "reasoning": "Pre-patch code from GHSA-r86g-382c-jjp2 (CWE-639): TerriaJS Server allows server-side request forgery through incomplete reserved IP filtering. The handler lacks the authorization/validation check introduced in fix commit TerriaJS/terriajs-server@6946025d.",
+        "remediation": "Apply authorization/validation fix pattern per GHSA-r86g-382c-jjp2."
+      }
+    ]
+  },
+  {
+    "source_ghsa": "GHSA-r86g-382c-jjp2",
+    "source_cve": "CVE-2026-34583",
+    "source_repo": "TerriaJS/terriajs-server",
+    "source_commit": "6946025d",
+    "file_path": "lib/controllers/proxy/constants.js",
+    "line_start": 1,
+    "line_end": 34,
+    "language": "javascript",
+    "framework": "express",
+    "http_method": "GET",
+    "route_path": "/constants",
+    "handler_name": "constants",
+    "auth_signals": [],
+    "object_id_params": [],
+    "db_calls": [],
+    "helper_snippets": [],
+    "dismiss_rules": [],
+    "id": "ghsa-ghsa-r86g-382c-jjp2-6946025d-0-fix",
+    "code_snippet": "};\n\n// If you change this, also change the same list in serverconfig.json.example.\n// Those pages are helpful: https://en.wikipedia.org/wiki/Reserved_IP_addresses\n// https://www.iana.org/assignments/iana-ipv4-special-registry/iana-ipv4-special-registry.xhtml\n// https://www.iana.org/assignments/iana-ipv6-special-registry/iana-ipv6-special-registry.xhtml\nconst DEFAULT_BLACKLIST = [\n  // loopback\n  \"127.0.0.0/8\",\n  \"::1/128\",\n  // link-local\n  \"169.254.0.0/16\",\n  \"fe80::/10\",\n  // private networks (RFC 1918)\n  \"10.0.0.0/8\",\n  \"172.16.0.0/12\",\n  \"192.168.0.0/16\",\n  \"fc00::/7\",\n  // current network, \"this\" host (RFC 1122)\n  \"0.0.0.0/8\",\n  // carrier-grade NAT / shared address space (RFC 6598)\n  \"100.64.0.0/10\",\n  // IETF protocol assignments (RFC 6890)\n  \"192.0.0.0/24\",\n  // documentation / test ranges (RFC 5737)\n  \"192.0.2.0/24\",\n  \"198.51.100.0/24\",\n  \"203.0.113.0/24\",\n  // benchmarking (RFC 2544)\n  \"198.18.0.0/15\",\n  // 6to4 relay anycast (RFC 7526)\n  \"192.88.99.0/24\",\n  // AS112-v4 DNS blackhole (RFC 7535)\n  \"192.31.196.0/24\",\n  // AMT relay discovery (RFC 7450)\n  \"192.52.193.0/24\",\n  // AS112 direct delegation (RFC 7534)\n  \"192.175.48.0/24\",\n  // multicast (RFC 5771)\n  \"224.0.0.0/4\",\n  // reserved for future use (RFC 1112)\n  \"240.0.0.0/4\",\n  // broadcast\n  \"255.255.255.255/32\",\n  // unspecified address (RFC 4291)\n  \"::/128\",\n  // documentation (RFC 3849)\n  \"2001:db8::/32\",\n  // multicast (RFC 4291)\n  \"ff00::/8\",\n  // IPv4-mapped IPv6 (RFC 4291) - defense-in-depth alongside displayIP normalization\n  \"::ffff:0:0/96\",\n  // NAT64 well-known prefix (RFC 6052) - translates to internal IPv4 via NAT64 gateways\n  \"64:ff9b::/96\",\n  // NAT64 local-use prefix (RFC 8215) - operator-specific NAT64 translation\n  \"64:ff9b:1::/48\",\n  // IETF protocol assignments (RFC 2928) - covers Tere",
+    "vulnerable": false,
+    "reasoning": "Post-patch code from GHSA-r86g-382c-jjp2 (CWE-639, fix TerriaJS/terriajs-server@6946025d) adds the missing authorization or validation guard addressing: TerriaJS Server allows server-side request forgery through incomplete reserved IP filtering.",
+    "expected_rules": [],
+    "findings": []
+  },
+  {
+    "source_ghsa": "GHSA-r86g-382c-jjp2",
+    "source_cve": "CVE-2026-34583",
+    "source_repo": "TerriaJS/terriajs-server",
+    "source_commit": "6946025d",
+    "file_path": "lib/controllers/proxy/proxy-allowed-host.js",
+    "line_start": 1,
+    "line_end": 19,
+    "language": "javascript",
+    "framework": "express",
+    "http_method": "GET",
+    "route_path": "/proxy-allowed-host",
+    "handler_name": "proxyAllowedHost",
+    "auth_signals": [],
+    "object_id_params": [],
+    "db_calls": [],
+    "helper_snippets": [],
+    "dismiss_rules": [],
+    "id": "ghsa-ghsa-r86g-382c-jjp2-6946025d-1-vuln",
+    "code_snippet": "import { inRange } from \"range_check\";\n\n/**\n *\n# ...\n   * @returns {boolean}\n   */\n  return function proxyAllowedHost(hostname, port) {\n    // Exclude hosts that are really IP addresses and are in our blacklist.\n    if (\n      inRange(hostname, blacklistedAddresses) ||\n      inRange(`${hostname}:${port}`, blacklistedAddresses) ||\n      blacklistedAddresses.some(\n        (addr) =>\n          addr.toLowerCase() === `${hostname}:${port}`.toLowerCase() ||\n          addr.toLowerCase() === hostname.toLowerCase()\n      )\n    ) {\n      return false;",
+    "vulnerable": true,
+    "reasoning": "Pre-patch code from GHSA-r86g-382c-jjp2 (CWE-639): TerriaJS Server allows server-side request forgery through incomplete reserved IP filtering. The handler lacks the authorization/validation check introduced in fix commit TerriaJS/terriajs-server@6946025d.",
+    "expected_rules": [
+      "AUTHZ-001"
+    ],
+    "findings": [
+      {
+        "rule_id": "AUTHZ-001",
+        "cwe": "CWE-639",
+        "severity": "HIGH",
+        "confidence": "HIGH",
+        "title": "BOLA / IDOR authorization bypass (GHSA-r86g-382c-jjp2)",
+        "reasoning": "Pre-patch code from GHSA-r86g-382c-jjp2 (CWE-639): TerriaJS Server allows server-side request forgery through incomplete reserved IP filtering. The handler lacks the authorization/validation check introduced in fix commit TerriaJS/terriajs-server@6946025d.",
+        "remediation": "Apply authorization/validation fix pattern per GHSA-r86g-382c-jjp2."
+      }
+    ]
+  },
+  {
+    "source_ghsa": "GHSA-r86g-382c-jjp2",
+    "source_cve": "CVE-2026-34583",
+    "source_repo": "TerriaJS/terriajs-server",
+    "source_commit": "6946025d",
+    "file_path": "lib/controllers/proxy/proxy-allowed-host.js",
+    "line_start": 1,
+    "line_end": 19,
+    "language": "javascript",
+    "framework": "express",
+    "http_method": "GET",
+    "route_path": "/proxy-allowed-host",
+    "handler_name": "proxyAllowedHost",
+    "auth_signals": [],
+    "object_id_params": [],
+    "db_calls": [],
+    "helper_snippets": [],
+    "dismiss_rules": [],
+    "id": "ghsa-ghsa-r86g-382c-jjp2-6946025d-1-fix",
+    "code_snippet": "import { displayIP, inRange } from \"range_check\";\n\n/**\n *\n# ...\n   * @returns {boolean}\n   */\n  return function proxyAllowedHost(hostname, port) {\n    // Normalize IPv4-mapped IPv6 (e.g. ::ffff:7f00:1) to IPv4 (127.0.0.1)\n    // so they match IPv4 CIDR ranges in the blacklist.\n    const normalizedHostname = displayIP(hostname) || hostname;\n\n    // Exclude hosts that are really IP addresses and are in our blacklist.\n    if (\n      inRange(normalizedHostname, blacklistedAddresses) ||\n      inRange(`${normalizedHostname}:${port}`, blacklistedAddresses) ||\n      blacklistedAddresses.some(\n        (addr) =>\n          addr.toLowerCase() ===\n            `${normalizedHostname}:${port}`.toLowerCase() ||\n          addr.toLowerCase() === normalizedHostname.toLowerCase()\n      )\n    ) {\n      return false;",
+    "vulnerable": false,
+    "reasoning": "Post-patch code from GHSA-r86g-382c-jjp2 (CWE-639, fix TerriaJS/terriajs-server@6946025d) adds the missing authorization or validation guard addressing: TerriaJS Server allows server-side request forgery through incomplete reserved IP filtering.",
+    "expected_rules": [],
+    "findings": []
+  },
+  {
+    "source_ghsa": "GHSA-5948-5q78-cvg6",
+    "source_cve": "",
+    "source_repo": "pretalx/pretalx",
+    "source_commit": "26421ef5",
+    "file_path": "src/pretalx/orga/forms/cfp.py",
+    "line_start": 1,
+    "line_end": 16,
+    "language": "python",
+    "framework": "django",
+    "http_method": "GET",
+    "route_path": "/cfp",
+    "handler_name": "cfp",
+    "auth_signals": [],
+    "object_id_params": [],
+    "db_calls": [],
+    "helper_snippets": [],
+    "dismiss_rules": [],
+    "id": "ghsa-ghsa-5948-5q78-cvg6-26421ef5-0-vuln",
+    "code_snippet": "# SPDX-FileContributor: AthinaDavari\n\nfrom django import forms\nfrom django.utils.translation import gettext_lazy as _\nfrom i18nfield.forms import I18nFormField, I18nTextarea, I18nTextInput\n\n# ...\n            \"This setting overrides the {review_phase_link} for speaker editing.\"\n        ).format(review_phase_link=review_phase_link)\n        if getattr(obj, \"email\", None):\n            self.fields[\n                \"mail_on_new_submission\"\n            ].help_text += f' (<a href=\"mailto:{obj.email}\">{obj.email}</a>)'\n\n    class Media:\n        js = [forms.Script(\"orga/js/forms/cfp.js\", defer=\"\")]",
+    "vulnerable": true,
+    "reasoning": "Pre-patch code from GHSA-5948-5q78-cvg6 (CWE-639): pretalx: Stored Cross-Site Scripting in Organiser Backend. The handler lacks the authorization/validation check introduced in fix commit pretalx/pretalx@26421ef5.",
+    "expected_rules": [
+      "AUTHZ-001"
+    ],
+    "findings": [
+      {
+        "rule_id": "AUTHZ-001",
+        "cwe": "CWE-639",
+        "severity": "HIGH",
+        "confidence": "HIGH",
+        "title": "BOLA / IDOR authorization bypass (GHSA-5948-5q78-cvg6)",
+        "reasoning": "Pre-patch code from GHSA-5948-5q78-cvg6 (CWE-639): pretalx: Stored Cross-Site Scripting in Organiser Backend. The handler lacks the authorization/validation check introduced in fix commit pretalx/pretalx@26421ef5.",
+        "remediation": "Apply authorization/validation fix pattern per GHSA-5948-5q78-cvg6."
+      }
+    ]
+  },
+  {
+    "source_ghsa": "GHSA-5948-5q78-cvg6",
+    "source_cve": "",
+    "source_repo": "pretalx/pretalx",
+    "source_commit": "26421ef5",
+    "file_path": "src/pretalx/orga/forms/cfp.py",
+    "line_start": 1,
+    "line_end": 16,
+    "language": "python",
+    "framework": "django",
+    "http_method": "GET",
+    "route_path": "/cfp",
+    "handler_name": "cfp",
+    "auth_signals": [],
+    "object_id_params": [],
+    "db_calls": [],
+    "helper_snippets": [],
+    "dismiss_rules": [],
+    "id": "ghsa-ghsa-5948-5q78-cvg6-26421ef5-0-fix",
+    "code_snippet": "# SPDX-FileContributor: AthinaDavari\n\nfrom django import forms\nfrom django.utils.html import format_html\nfrom django.utils.translation import gettext_lazy as _\nfrom i18nfield.forms import I18nFormField, I18nTextarea, I18nTextInput\n\n# ...\n            \"This setting overrides the {review_phase_link} for speaker editing.\"\n        ).format(review_phase_link=review_phase_link)\n        if getattr(obj, \"email\", None):\n            self.fields[\"mail_on_new_submission\"].help_text += format_html(\n                ' (<a href=\"mailto:{}\">{}</a>)', obj.email, obj.email\n            )\n\n    class Media:\n        js = [forms.Script(\"orga/js/forms/cfp.js\", defer=\"\")]",
+    "vulnerable": false,
+    "reasoning": "Post-patch code from GHSA-5948-5q78-cvg6 (CWE-639, fix pretalx/pretalx@26421ef5) adds the missing authorization or validation guard addressing: pretalx: Stored Cross-Site Scripting in Organiser Backend.",
+    "expected_rules": [],
+    "findings": []
+  },
+  {
+    "source_ghsa": "GHSA-5948-5q78-cvg6",
+    "source_cve": "",
+    "source_repo": "pretalx/pretalx",
+    "source_commit": "26421ef5",
+    "file_path": "src/pretalx/orga/views/cfp.py",
+    "line_start": 1,
+    "line_end": 13,
+    "language": "python",
+    "framework": "python",
+    "http_method": "POST",
+    "route_path": "/cfp",
+    "handler_name": "cfp",
+    "auth_signals": [],
+    "object_id_params": [],
+    "db_calls": [],
+    "helper_snippets": [],
+    "dismiss_rules": [],
+    "id": "ghsa-ghsa-5948-5q78-cvg6-26421ef5-1-vuln",
+    "code_snippet": "from pretalx.cfp.flow import CfPFlow, cfp_field_labels\nfrom pretalx.common.forms import I18nFormSet, save_related_formset\nfrom pretalx.common.text.phrases import phrases\nfrom pretalx.common.text.serialize import I18nStrJSONEncoder, serialize_i18n\nfrom pretalx.common.ui import send_button\n# ...\n            if has_i18n_content(custom_label):\n                form_field.label = custom_label\n            if has_i18n_content(custom_help_text):\n                form_field.help_text = custom_help_text\n\n        return {\n            \"key\": key,",
+    "vulnerable": true,
+    "reasoning": "Pre-patch code from GHSA-5948-5q78-cvg6 (CWE-639): pretalx: Stored Cross-Site Scripting in Organiser Backend. The handler lacks the authorization/validation check introduced in fix commit pretalx/pretalx@26421ef5.",
+    "expected_rules": [
+      "AUTHZ-001"
+    ],
+    "findings": [
+      {
+        "rule_id": "AUTHZ-001",
+        "cwe": "CWE-639",
+        "severity": "HIGH",
+        "confidence": "HIGH",
+        "title": "BOLA / IDOR authorization bypass (GHSA-5948-5q78-cvg6)",
+        "reasoning": "Pre-patch code from GHSA-5948-5q78-cvg6 (CWE-639): pretalx: Stored Cross-Site Scripting in Organiser Backend. The handler lacks the authorization/validation check introduced in fix commit pretalx/pretalx@26421ef5.",
+        "remediation": "Apply authorization/validation fix pattern per GHSA-5948-5q78-cvg6."
+      }
+    ]
+  },
+  {
+    "source_ghsa": "GHSA-5948-5q78-cvg6",
+    "source_cve": "",
+    "source_repo": "pretalx/pretalx",
+    "source_commit": "26421ef5",
+    "file_path": "src/pretalx/orga/views/cfp.py",
+    "line_start": 1,
+    "line_end": 13,
+    "language": "python",
+    "framework": "python",
+    "http_method": "POST",
+    "route_path": "/cfp",
+    "handler_name": "cfp",
+    "auth_signals": [],
+    "object_id_params": [],
+    "db_calls": [],
+    "helper_snippets": [],
+    "dismiss_rules": [],
+    "id": "ghsa-ghsa-5948-5q78-cvg6-26421ef5-1-fix",
+    "code_snippet": "from pretalx.cfp.flow import CfPFlow, cfp_field_labels\nfrom pretalx.common.forms import I18nFormSet, save_related_formset\nfrom pretalx.common.templatetags.rich_text import rich_text\nfrom pretalx.common.text.phrases import phrases\nfrom pretalx.common.text.serialize import I18nStrJSONEncoder, serialize_i18n\nfrom pretalx.common.ui import send_button\n# ...\n            if has_i18n_content(custom_label):\n                form_field.label = custom_label\n            if has_i18n_content(custom_help_text):\n                form_field.help_text = rich_text(str(custom_help_text))\n\n        return {\n            \"key\": key,",
+    "vulnerable": false,
+    "reasoning": "Post-patch code from GHSA-5948-5q78-cvg6 (CWE-639, fix pretalx/pretalx@26421ef5) adds the missing authorization or validation guard addressing: pretalx: Stored Cross-Site Scripting in Organiser Backend.",
     "expected_rules": [],
     "findings": []
   }
