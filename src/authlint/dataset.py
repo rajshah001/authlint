@@ -36,7 +36,13 @@ def export_mlx_dataset(
     valid_ratio: float = 0.15,
     seed: int = 42,
 ) -> tuple[int, int]:
-    """Write train.jsonl and valid.jsonl in MLX messages chat format."""
+    """Write train.jsonl and valid.jsonl in MLX messages chat format.
+
+    Raises ValueError unless 0 < valid_ratio < 1. Every class keeps at least one record in
+    train.jsonl.
+    """
+    if not 0 < valid_ratio < 1:
+        raise ValueError(f"valid_ratio must satisfy 0 < valid_ratio < 1, got {valid_ratio}")
     src = Path(corpus_path)
     records = json.loads(src.read_text(encoding="utf-8"))
     if not isinstance(records, list) or not records:
@@ -49,7 +55,11 @@ def export_mlx_dataset(
     rng.shuffle(negatives)
 
     def _split(group: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-        n_val = max(1, int(round(len(group) * valid_ratio))) if len(group) >= 4 else 0
+        n_val = (
+            min(max(1, int(round(len(group) * valid_ratio))), len(group) - 1)
+            if len(group) >= 4
+            else 0
+        )
         return group[n_val:], group[:n_val]
 
     pos_tr, pos_va = _split(positives)
