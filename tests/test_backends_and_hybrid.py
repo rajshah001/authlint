@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
 from authlint.backends.base import build_authz_prompt, parse_slm_response
 from authlint.backends.hybrid import analyze_slices
@@ -35,6 +36,28 @@ def _sample_slice() -> AuthzSlice:
         object_id_params=["order_id"],
         db_calls=["session_get"],
         code_snippet="order = session.get(Order, order_id)\nreturn order",
+    )
+
+
+def _slm_response(findings: list[tuple[str, str]]) -> str:
+    """Build a raw backend response with one finding per (rule_id, reasoning) pair."""
+    return json.dumps(
+        {
+            "vulnerable": True,
+            "reasoning": "Trace.",
+            "dismiss_rules": [],
+            "findings": [
+                {
+                    "rule_id": rule_id,
+                    "severity": "LOW",
+                    "confidence": "MEDIUM",
+                    "title": f"{rule_id} on this endpoint",
+                    "reasoning": reasoning,
+                    "remediation": "Fix it.",
+                }
+                for rule_id, reasoning in findings
+            ],
+        }
     )
 
 
@@ -109,3 +132,47 @@ def test_hybrid_fails_safe_on_bad_slm_json() -> None:
     sl = _sample_slice()
     findings = analyze_slices([sl], mode="hybrid", backend=_FakeBackend("<<broken>>"))
     assert "AUTHZ-001" in {f.rule_id for f in findings}
+
+
+def test_slm_mode_keeps_findings_sharing_a_rule_id() -> None:
+    resp = _slm_response([("AUTHZ-001", "first"), ("AUTHZ-001", "second"), ("AUTHZ-003", "bfla")])
+    findings = analyze_slices([_sample_slice()], mode="slm", backend=_FakeBackend(resp))
+    assert [(f.rule_id, f.detail) for f in findings] == [
+        ("AUTHZ-001", "first"),
+        ("AUTHZ-001", "second"),
+        ("AUTHZ-003", "bfla"),
+    ]
+    assert all(f.source == "slm" for f in findings)
+
+
+def test_hybrid_mode_keeps_findings_sharing_a_rule_id() -> None:
+    resp = _slm_response([("AUTHZ-001", "first"), ("AUTHZ-001", "second"), ("AUTHZ-003", "bfla")])
+    findings = analyze_slices([_sample_slice()], mode="hybrid", backend=_FakeBackend(resp))
+    # First AUTHZ-001 enriches the rule finding; the rest keep their SLM severity/confidence
+    assert [(f.rule_id, f.detail, f.severity, f.confidence) for f in findings] == [
+        ("AUTHZ-001", "first", "HIGH", "HIGH"),
+        ("AUTHZ-001", "second", "LOW", "MEDIUM"),
+        ("AUTHZ-003", "bfla", "LOW", "MEDIUM"),
+    ]
+    assert all(f.source == "hybrid" for f in findings)
+
+
+def test_identical_findings_still_collapse() -> None:
+    resp = _slm_response([("AUTHZ-001", "same"), ("AUTHZ-001", "same")])
+    counts = {
+        mode: len(analyze_slices([_sample_slice()], mode=mode, backend=_FakeBackend(resp)))
+        for mode in ("slm", "hybrid")
+    }
+    assert counts == {"slm": 1, "hybrid": 1}
+
+
+def test_same_rule_findings_on_different_routes_are_kept() -> None:
+    sl = _sample_slice()
+    alias = replace(sl, slice_id="def456", route_path="/api/invoices/{order_id}")
+    resp = _slm_response([("AUTHZ-005", "weak jwt")])
+    routes = {
+        mode: {f.route for f in analyze_slices([sl, alias], mode=mode, backend=_FakeBackend(resp))}
+        for mode in ("slm", "hybrid")
+    }
+    expected = {"GET /api/orders/{order_id}", "GET /api/invoices/{order_id}"}
+    assert routes == {"slm": expected, "hybrid": expected}
