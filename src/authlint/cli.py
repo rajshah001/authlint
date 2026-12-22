@@ -15,7 +15,13 @@ from authlint.backends.mlx_backend import DEFAULT_MLX_MODEL, MLXBackend
 from authlint.backends.openai_compat import OpenAICompatBackend
 from authlint.benchmark import run_benchmark
 from authlint.dataset import export_mlx_dataset
-from authlint.formatters import render_json, render_markdown, render_sarif, render_table
+from authlint.formatters import (
+    render_github,
+    render_json,
+    render_markdown,
+    render_sarif,
+    render_table,
+)
 from authlint.miner import DEFAULT_CWES, mine_ghsa_authz_pairs
 from authlint.models import SEVERITY_ORDER, ScanReport
 from authlint.slicer import extract_slices
@@ -75,6 +81,8 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         rendered = render_json(report)
     elif args.format == "markdown":
         rendered = render_markdown(report)
+    elif args.format == "github":
+        rendered = render_github(report)
     else:
         rendered = render_sarif(report)
 
@@ -188,7 +196,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_scan.add_argument("--diff", default="", help="Scan only files changed vs this git ref.")
     p_scan.add_argument("--include-tests", action="store_true")
     p_scan.add_argument("--no-rule-hints", action="store_true")
-    p_scan.add_argument("--format", choices=["table", "json", "markdown", "sarif"], default="table")
+    p_scan.add_argument(
+        "--format", choices=["table", "json", "markdown", "sarif", "github"], default="table"
+    )
     p_scan.add_argument("--output", default="", help="Write report to file instead of stdout.")
     p_scan.add_argument(
         "--fail-on",

@@ -22,7 +22,7 @@ inputs:
     required: false
     default: "http://localhost:11434/v1"
   format:
-    description: Output format (table, json, markdown, sarif)
+    description: Output format (table, json, markdown, sarif, github for inline annotations)
     required: false
     default: "sarif"
   output:
@@ -50,7 +50,10 @@ runs:
     - name: Run Authlint scan
       shell: bash
       run: |
-        ARGS=(scan "${{ inputs.target }}" --mode "${{ inputs.mode }}" --format "${{ inputs.format }}" --output "${{ inputs.output }}" --fail-on "${{ inputs.fail-on }}")
+        ARGS=(scan "${{ inputs.target }}" --mode "${{ inputs.mode }}" --format "${{ inputs.format }}" --fail-on "${{ inputs.fail-on }}")
+        if [ "${{ inputs.format }}" != "github" ]; then
+          ARGS+=(--output "${{ inputs.output }}")
+        fi
         if [ "${{ inputs.mode }}" != "rules" ]; then
           ARGS+=(--backend "${{ inputs.backend }}" --base-url "${{ inputs.base-url }}")
           if [ -n "${{ inputs.model }}" ]; then
