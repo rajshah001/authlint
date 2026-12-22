@@ -18,6 +18,13 @@ SEVERITY_ORDER: dict[str, int] = {
 }
 
 
+def _helper_section(helpers: list[str]) -> str:
+    """Render fenced helper blocks under their heading, or nothing when there are none."""
+    if not helpers:
+        return ""
+    return "\n\nLinked Helpers / Middlewares:\n" + "\n".join(helpers)
+
+
 @dataclass(frozen=True)
 class AuthzSlice:
     """Compact authorization context extracted around one route/handler."""
@@ -38,11 +45,16 @@ class AuthzSlice:
     helper_snippets: list[str] = field(default_factory=list)
 
     def compact_context(self, max_chars: int = 5200) -> str:
-        """Render a deterministic, token-bounded authorization context for SLM review."""
+        """Render a deterministic, token-bounded authorization context for SLM review.
+
+        Over ``max_chars``, the handler is cut on a line boundary behind a marker that
+        states what was cut, instead of slicing the context mid-line.
+        """
         auth_txt = ", ".join(self.auth_signals) if self.auth_signals else "NONE DETECTED"
         params_txt = ", ".join(self.object_id_params) if self.object_id_params else "none"
         db_txt = ", ".join(self.db_calls) if self.db_calls else "none"
-        parts = [
+        fence = f"```{self.language}"
+        header = [
             f"Slice ID: {self.slice_id}",
             f"Framework: {self.framework} ({self.language})",
             f"Endpoint: {self.http_method.upper()} {self.route_path}",
@@ -50,21 +62,84 @@ class AuthzSlice:
             f"Auth Signals: {auth_txt}",
             f"Object/User ID Params: {params_txt}",
             f"DB/State Calls: {db_txt}",
-            "",
-            "Handler Code:",
-            f"```{self.language}",
-            self.code_snippet.strip(),
-            "```",
         ]
-        if self.helper_snippets:
-            parts.append("")
-            parts.append("Linked Helpers / Middlewares:")
-            for helper in self.helper_snippets[:3]:
-                parts.append(f"```{self.language}")
-                parts.append(helper.strip()[:1200])
-                parts.append("```")
-        rendered = "\n".join(parts)
-        return rendered[:max_chars]
+        code = self.code_snippet.strip()
+        helpers = [f"{fence}\n{h.strip()[:1200]}\n```" for h in self.helper_snippets[:3]]
+        rendered = "\n".join([*header, "", "Handler Code:", fence, code, "```"])
+        rendered += _helper_section(helpers)
+        if len(rendered) <= max_chars:
+            return rendered
+        return self._truncated_context(header, fence, code, helpers, max_chars)
+
+    def _truncated_context(
+        self,
+        header: list[str],
+        fence: str,
+        code: str,
+        helpers: list[str],
+        max_chars: int,
+    ) -> str:
+        """Cut an over-budget context on line boundaries, keeping every fence closed."""
+        comment = "#" if self.language == "python" else "//"
+        head = "\n".join([*header, "", "Handler Code:", fence])
+
+        def marker(cut: int, kept_helpers: int) -> str:
+            facts: list[str] = []
+            if cut:
+                facts.append(f"{cut} characters cut")
+            omitted = len(helpers) - kept_helpers
+            if omitted:
+                facts.append(f"{omitted} of {len(helpers)} helper snippets omitted")
+            return f"{comment} ... [truncated: {', '.join(facts)}]"
+
+        def context_size(shown: int, kept_lines: int, kept_helpers: int) -> int:
+            """Length of the context holding `shown` handler characters and the first helpers."""
+            return (
+                len(head)
+                + 1
+                + shown
+                + (1 if kept_lines else 0)
+                + len(marker(len(code) - shown, kept_helpers))
+                + len("\n```")
+                + len(_helper_section(helpers[:kept_helpers]))
+            )
+
+        # The first helper is reserved before the handler is laid out.
+        lines = code.split("\n")
+        kept_helpers = 1 if helpers and context_size(0, 0, 1) <= max_chars else 0
+        kept, shown = lines, len(code)
+        if context_size(shown, len(lines), kept_helpers) > max_chars:
+            # Shorten the handler on a line boundary.
+            kept, shown = [], 0
+            for line in lines:
+                kept.append(line)
+                candidate = shown + len(line) + (1 if len(kept) > 1 else 0)
+                if context_size(candidate, len(kept), kept_helpers) > max_chars:
+                    kept.pop()
+                    break
+                shown = candidate
+        elif kept_helpers:
+            # The whole handler fits, so later helpers take whatever room is left.
+            for count in range(2, len(helpers) + 1):
+                if context_size(shown, len(kept), count) > max_chars:
+                    break
+                kept_helpers = count
+        if not kept and context_size(0, 0, kept_helpers) > max_chars:
+            # Not even an empty, closed handler fits: keep the header lines that do.
+            fitting: list[str] = []
+            width = 0
+            for line in header:
+                width += len(line) + (1 if fitting else 0)
+                if width > max_chars:
+                    break
+                fitting.append(line)
+            return "\n".join(fitting)
+        return (
+            f"{head}\n"
+            + "\n".join([*kept, marker(len(code) - shown, kept_helpers)])
+            + "\n```"
+            + _helper_section(helpers[:kept_helpers])
+        )
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
