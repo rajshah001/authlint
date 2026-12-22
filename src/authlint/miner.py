@@ -9,6 +9,7 @@ import subprocess
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -285,14 +286,29 @@ def mine_ghsa_authz_pairs(
     per_cwe_pages: int = 1,
     bench_path: str | Path | None = "data/authz_bench.json",
     token: str | None = None,
+    *,
+    fetch_json: Callable[[str], Any] | None = None,
+    max_commits_per_advisory: int = 3,
+    stats: dict[str, int] | None = None,
 ) -> list[dict[str, Any]]:
-    """Query GitHub Advisory Database and mine real before/after Python/JS/TS authz pairs."""
+    """Query GitHub Advisory Database and mine real before/after Python/JS/TS authz pairs.
+
+    Mines up to ``max_commits_per_advisory`` fix commits per advisory, fetching each distinct
+    ``owner/repo@sha`` once. ``fetch_json(url)`` defaults to a token-carrying wrapper over
+    ``_gh_get_json``. When ``stats`` is a dict it is filled with ``advisories_seen``,
+    ``advisories_without_commit``, ``commits_fetched``, ``commit_fetch_errors`` (fetches that
+    raised or returned a non-object) and ``pairs_mined`` (the returned pair count).
+    """
+    if max_commits_per_advisory < 1:
+        raise ValueError("max_commits_per_advisory must be >= 1")
     auth_tok = token if token is not None else _default_github_token()
+    fetch = fetch_json or (lambda url: _gh_get_json(url, token=auth_tok))
     b_path = Path(bench_path) if bench_path else None
     bench_ids, bench_codes = _load_bench_fingerprints(b_path)
 
     collected: list[dict[str, Any]] = []
     seen_commits: set[str] = set()
+    advisories_seen = advisories_without_commit = commits_fetched = commit_fetch_errors = 0
 
     for cwe in cwes:
         if len(collected) >= limit:
@@ -311,7 +327,7 @@ def mine_ghsa_authz_pairs(
             )
             url = f"https://api.github.com/advisories?{query}"
             try:
-                advisories = _gh_get_json(url, token=auth_tok)
+                advisories = fetch(url)
             except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError):
                 break
             if not isinstance(advisories, list) or not advisories:
@@ -319,24 +335,30 @@ def mine_ghsa_authz_pairs(
             for adv in advisories:
                 if len(collected) >= limit:
                     break
+                advisories_seen += 1
                 refs = adv.get("references") or []
                 commit_matches: list[tuple[str, str, str]] = []
                 for ref in refs:
                     m = _COMMIT_URL_RE.search(str(ref))
                     if m:
                         commit_matches.append((m.group(1), m.group(2), m.group(3)))
-                for owner, repo, sha in commit_matches[:1]:
+                if not commit_matches:
+                    advisories_without_commit += 1
+                for owner, repo, sha in commit_matches[:max_commits_per_advisory]:
                     key = f"{owner}/{repo}@{sha[:12]}"
                     if key in seen_commits:
                         continue
                     seen_commits.add(key)
                     c_url = f"https://api.github.com/repos/{owner}/{repo}/commits/{sha}"
                     try:
-                        c_data = _gh_get_json(c_url, token=auth_tok)
+                        c_data = fetch(c_url)
                     except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError):
+                        commit_fetch_errors += 1
                         continue
                     if not isinstance(c_data, dict):
+                        commit_fetch_errors += 1
                         continue
+                    commits_fetched += 1
                     pairs = extract_pairs_from_commit(
                         adv,
                         cwe_clean,
@@ -349,4 +371,13 @@ def mine_ghsa_authz_pairs(
                     collected.extend(pairs)
                     if len(collected) >= limit:
                         break
-    return collected[:limit]
+    mined = collected[:limit]
+    if isinstance(stats, dict):
+        stats.update(
+            advisories_seen=advisories_seen,
+            advisories_without_commit=advisories_without_commit,
+            commits_fetched=commits_fetched,
+            commit_fetch_errors=commit_fetch_errors,
+            pairs_mined=len(mined),
+        )
+    return mined
