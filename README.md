@@ -87,6 +87,9 @@ authlint scan ./my-api --mode rules --format sarif --output authlint.sarif
 # Scan only files changed relative to origin/main
 authlint scan ./my-api --diff origin/main --format markdown
 
+# Print workflow commands so GitHub Actions shows findings as inline annotations
+authlint scan ./my-api --mode rules --format github
+
 # Hybrid mode on Apple Silicon with the 7B MLX QLoRA adapter
 authlint scan ./my-api \
   --mode hybrid \

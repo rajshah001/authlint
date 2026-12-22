@@ -1,4 +1,4 @@
-"""Output formatters: table, JSON, Markdown (GitHub PR/summary), and SARIF 2.1.0."""
+"""Output formatters: table, JSON, Markdown (GitHub PR/summary), SARIF 2.1.0, GitHub annotations."""
 
 from __future__ import annotations
 
@@ -14,6 +14,13 @@ _SARIF_LEVEL_MAP = {
     "HIGH": "error",
     "MEDIUM": "warning",
     "LOW": "note",
+}
+
+_GITHUB_LEVEL_MAP = {
+    "CRITICAL": "error",
+    "HIGH": "error",
+    "MEDIUM": "warning",
+    "LOW": "notice",
 }
 
 
@@ -155,3 +162,23 @@ def render_sarif(report: ScanReport) -> str:
         ],
     }
     return json.dumps(sarif, indent=2)
+
+
+def _escape_github_message(text: str) -> str:
+    return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
+def _escape_github_property(text: str) -> str:
+    return _escape_github_message(text).replace(":", "%3A").replace(",", "%2C")
+
+
+def render_github(report: ScanReport) -> str:
+    """Render GitHub Actions workflow commands for inline annotations."""
+    lines: list[str] = []
+    for f in report.findings:
+        level = _GITHUB_LEVEL_MAP.get(f.severity, "warning")
+        path = _escape_github_property(f.file_path)
+        title = _escape_github_property(f"{f.rule_id}: {f.title}")
+        message = _escape_github_message(f"{f.route}: {f.detail}")
+        lines.append(f"::{level} file={path},line={f.line},title={title}::{message}")
+    return "\n".join(lines)
