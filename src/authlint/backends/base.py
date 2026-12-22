@@ -141,7 +141,10 @@ def parse_slm_response(
             raw_valid_json=False,
         )
 
-    vuln_flag = bool(obj.get("vulnerable", False))
+    raw_flag = obj.get("vulnerable")
+    vuln_flag = raw_flag is True or (
+        isinstance(raw_flag, str) and raw_flag.strip().lower() == "true"
+    )
     top_reasoning = str(obj.get("reasoning", "")).strip()
     dismiss_raw = obj.get("dismiss_rules") or obj.get("dismiss_rule_ids") or []
     dismiss_rules = [str(r).strip().upper() for r in dismiss_raw if isinstance(r, str)]
@@ -152,10 +155,15 @@ def parse_slm_response(
         for item in raw_findings:
             if not isinstance(item, dict):
                 continue
-            rule_id = str(item.get("rule_id") or "AUTHZ-001").strip().upper()
-            meta = RULE_CATALOG.get(rule_id, RULE_CATALOG["AUTHZ-001"])
-            cwe = str(item.get("cwe") or meta["cwe"]).strip()
-            title = str(item.get("title") or meta["title"]).strip()
+            rule_id = str(item.get("rule_id") or "").strip().upper()
+            meta = RULE_CATALOG.get(rule_id)
+            if meta is None:
+                # Unknown ids collapse onto AUTHZ-001: SARIF only advertises catalog rules.
+                rule_id, meta = "AUTHZ-001", RULE_CATALOG["AUTHZ-001"]
+                cwe, title = meta["cwe"], meta["title"]
+            else:
+                cwe = str(item.get("cwe") or meta["cwe"]).strip()
+                title = str(item.get("title") or meta["title"]).strip()
             detail = str(item.get("reasoning") or top_reasoning or title).strip()
             remediation = str(item.get("remediation") or meta["remediation"]).strip()
             parsed_findings.append(
@@ -177,7 +185,7 @@ def parse_slm_response(
             )
 
     return SLMVerdict(
-        vulnerable=vuln_flag and bool(parsed_findings or obj.get("vulnerable") is True),
+        vulnerable=vuln_flag,
         findings=parsed_findings,
         dismiss_rule_ids=dismiss_rules,
         reasoning=top_reasoning,
