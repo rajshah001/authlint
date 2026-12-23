@@ -111,6 +111,16 @@ def _cmd_slice(args: argparse.Namespace) -> int:
     return 0
 
 
+def _f1_threshold(raw: str) -> float:
+    try:
+        value = float(raw)
+    except ValueError:
+        value = float("nan")
+    if not 0.0 <= value <= 1.0:
+        raise argparse.ArgumentTypeError(f"expected an F1 between 0 and 1, got {raw}")
+    return value
+
+
 def _cmd_bench(args: argparse.Namespace) -> int:
     try:
         backend = _build_backend(args)
@@ -128,7 +138,14 @@ def _cmd_bench(args: argparse.Namespace) -> int:
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(json.dumps(result.to_dict(), indent=2) + "\n", encoding="utf-8")
     print(result.format_summary())
-    return 0
+    print(result.format_breakdown())
+    if args.fail_under is None:
+        return 0
+    if result.f1 >= args.fail_under:
+        print(f"PASS: F1={result.f1:.1%} meets --fail-under {args.fail_under:g}")
+        return 0
+    print(f"FAIL: F1={result.f1:.1%} is below --fail-under {args.fail_under:g}")
+    return 1
 
 
 def _cmd_export_dataset(args: argparse.Namespace) -> int:
@@ -211,6 +228,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_bench.add_argument("--max-tokens", type=int, default=420)
     p_bench.add_argument("--with-rule-hints", action="store_true")
     p_bench.add_argument("--json-out", default="")
+    p_bench.add_argument(
+        "--fail-under",
+        type=_f1_threshold,
+        default=None,
+        help="Exit 1 when aggregate F1 is below this value in [0, 1].",
+    )
 
     p_exp = sub.add_parser("export-dataset", help="Export training corpus to MLX chat JSONL.")
     p_exp.add_argument("--corpus", default="data/training_corpus.json")
