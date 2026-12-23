@@ -8,7 +8,7 @@ from typing import Any, Literal
 Severity = Literal["CRITICAL", "HIGH", "MEDIUM", "LOW"]
 Confidence = Literal["HIGH", "MEDIUM", "LOW"]
 AnalysisMode = Literal["rules", "slm", "hybrid"]
-Language = Literal["python", "javascript", "typescript"]
+Language = Literal["python", "javascript", "typescript", "java"]
 
 SEVERITY_ORDER: dict[str, int] = {
     "LOW": 1,

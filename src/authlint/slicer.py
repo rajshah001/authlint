@@ -1,4 +1,4 @@
-"""Tree-sitter powered authorization context slicer for Python and JS/TS APIs."""
+"""Tree-sitter powered authorization context slicer for Python, JS/TS, and Java APIs."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+import tree_sitter_java as ts_java
 import tree_sitter_javascript as ts_js
 import tree_sitter_python as ts_py
 import tree_sitter_typescript as ts_ts
@@ -20,6 +21,7 @@ PY_LANG = Language(ts_py.language())
 JS_LANG = Language(ts_js.language())
 TS_LANG = Language(ts_ts.language_typescript())
 TSX_LANG = Language(ts_ts.language_tsx())
+JAVA_LANG = Language(ts_java.language())
 
 SKIP_DIRS = frozenset(
     {
@@ -304,7 +306,7 @@ def _should_skip_path(path: Path, root: Path, include_tests: bool) -> bool:
 
 def _collect_source_files(root: Path, include_tests: bool) -> tuple[list[Path], list[Path]]:
     if root.is_file():
-        if root.suffix in (".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx"):
+        if root.suffix in (".py", ".java", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx"):
             return [root], []
         if root.suffix in (".yml", ".yaml"):
             return [], [root]
@@ -314,7 +316,7 @@ def _collect_source_files(root: Path, include_tests: bool) -> tuple[list[Path], 
     for p in sorted(root.rglob("*")):
         if not p.is_file() or _should_skip_path(p, root, include_tests):
             continue
-        if p.suffix in (".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx"):
+        if p.suffix in (".py", ".java", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx"):
             code_files.append(p)
         elif p.suffix in (".yml", ".yaml") and any(
             k in p.name.lower() for k in ("openapi", "swagger")
@@ -327,6 +329,8 @@ def _parse_file(path: Path) -> tuple[bytes, Node, str]:
     data = path.read_bytes()
     if path.suffix == ".py":
         lang, lang_name = PY_LANG, "python"
+    elif path.suffix == ".java":
+        lang, lang_name = JAVA_LANG, "java"
     elif path.suffix == ".tsx":
         lang, lang_name = TSX_LANG, "typescript"
     elif path.suffix == ".ts":
@@ -685,6 +689,172 @@ def _slice_python_file(
     return slices
 
 
+# Spring mapping annotation -> fixed HTTP method; "" means the `method` attribute decides
+_JAVA_MAPPING_METHODS: dict[str, str] = {
+    "RequestMapping": "",
+    "GetMapping": "GET",
+    "PostMapping": "POST",
+    "PutMapping": "PUT",
+    "PatchMapping": "PATCH",
+    "DeleteMapping": "DELETE",
+}
+_JAVA_GUARD_ANNOTATIONS = frozenset(
+    {"PreAuthorize", "PostAuthorize", "Secured", "RolesAllowed", "PermitAll", "DenyAll"}
+)
+_ALL_HTTP_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS")
+_JAVA_DB_CALL_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("spring_data_call", re.compile(r"\b\w*(?:[Rr]epository|[Rr]epo|[Dd]ao)\.\w+\(")),
+    (
+        "spring_data_query",
+        re.compile(r"\.\s*(?:find|read|query|count|exists|delete|remove)\w*By[A-Z]\w*\("),
+    ),
+    (
+        "jpa_call",
+        re.compile(
+            r"\.\s*(?:save|saveAll|saveAndFlush|findAll|getById|getReferenceById|deleteAll|"
+            r"persist|createQuery|queryForObject|queryForList)\s*\("
+        ),
+    ),
+)
+# Spring path variable with a regex constraint, e.g. {orderId:[0-9]+}
+_JAVA_PATH_VARIABLE_RE = re.compile(r"\{([A-Za-z_]\w*):[^}]*\}")
+
+
+def _java_annotations(node: Node, source_bytes: bytes) -> list[tuple[str, Node | None]]:
+    """Return (simple name, arguments) for each annotation on a Java class or method."""
+    modifiers = next((c for c in node.children if c.type == "modifiers"), None)
+    if modifiers is None:
+        return []
+    return [
+        (
+            _node_text(ann.child_by_field_name("name"), source_bytes).rsplit(".", 1)[-1],
+            ann.child_by_field_name("arguments"),
+        )
+        for ann in modifiers.children
+        if ann.type in ("annotation", "marker_annotation")
+    ]
+
+
+def _java_annotation_leaves(value: Node, source_bytes: bytes) -> list[str]:
+    """Flatten an annotation value (string, enum constant, or array) into plain tokens.
+
+    Values that need evaluation (constant expressions, method calls) yield no tokens.
+    """
+    if value.type == "element_value_array_initializer":
+        return [
+            token
+            for child in value.children
+            if child.type not in ("{", "}", ",")
+            for token in _java_annotation_leaves(child, source_bytes)
+        ]
+    token_node = value.child_by_field_name("field") or value
+    if token_node.type not in ("string_literal", "identifier"):
+        return []
+    return [_strip_quotes(_node_text(token_node, source_bytes))]
+
+
+def _java_annotation_args(arguments: Node | None, source_bytes: bytes) -> dict[str, list[str]]:
+    """Map annotation attributes to their values; a bare value is stored under "value"."""
+    args: dict[str, list[str]] = {}
+    if arguments is None:
+        return args
+    for child in arguments.children:
+        key, value = "value", child
+        if child.type == "element_value_pair":
+            key = _node_text(child.child_by_field_name("key"), source_bytes)
+            value = child.child_by_field_name("value")
+        elif child.type in ("(", ")", ","):
+            continue
+        args[key] = _java_annotation_leaves(value, source_bytes)
+    return args
+
+
+def _java_string_constants(nodes: list[Node], source_bytes: bytes) -> dict[str, str]:
+    """Index `static final String NAME = "literal"` fields declared in the file."""
+    constants: dict[str, str] = {}
+    for node in nodes:
+        if node.type not in ("field_declaration", "constant_declaration"):
+            continue
+        keywords = {
+            _node_text(kw, source_bytes)
+            for m in node.children
+            if m.type == "modifiers"
+            for kw in m.children
+        }
+        if node.type == "field_declaration" and not {"static", "final"} <= keywords:
+            continue
+        for decl in node.children_by_field_name("declarator"):
+            value = decl.child_by_field_name("value")
+            if value is not None and value.type == "string_literal":
+                name = _node_text(decl.child_by_field_name("name"), source_bytes)
+                constants[name] = _strip_quotes(_node_text(value, source_bytes))
+    return constants
+
+
+def _slice_java_file(rel_path: str, root_node: Node, source_bytes: bytes) -> list[AuthzSlice]:
+    slices: list[AuthzSlice] = []
+    nodes = _walk_nodes(root_node)
+    constants = _java_string_constants(nodes, source_bytes)
+    for cls in nodes:
+        if cls.type != "class_declaration":
+            continue
+        class_name = _node_text(cls.child_by_field_name("name"), source_bytes)
+        prefix = ""
+        class_guards: list[str] = []
+        for ann_name, ann_args in _java_annotations(cls, source_bytes):
+            if ann_name == "RequestMapping":
+                args = _java_annotation_args(ann_args, source_bytes)
+                raw_prefix = (args.get("path") or args.get("value") or [""])[0]
+                prefix = constants.get(raw_prefix, raw_prefix)
+            if ann_name in _JAVA_GUARD_ANNOTATIONS:
+                class_guards.append(ann_name)
+        body = cls.child_by_field_name("body")
+        if body is None:
+            continue
+        for method in body.children:
+            if method.type != "method_declaration":
+                continue
+            annotations = _java_annotations(method, source_bytes)
+            guards = list(
+                dict.fromkeys(
+                    class_guards + [n for n, _ in annotations if n in _JAVA_GUARD_ANNOTATIONS]
+                )
+            )
+            code = _node_text(method, source_bytes)
+            method_name = _node_text(method.child_by_field_name("name"), source_bytes)
+            line_start = method.start_point[0] + 1
+            for ann_name, ann_args in annotations:
+                fixed_method = _JAVA_MAPPING_METHODS.get(ann_name)
+                if fixed_method is None:
+                    continue
+                args = _java_annotation_args(ann_args, source_bytes)
+                http_method = fixed_method or "/".join(args.get("method") or _ALL_HTTP_METHODS)
+                for raw_path in args.get("path") or args.get("value") or [""]:
+                    path = constants.get(raw_path, raw_path)
+                    segments = [seg for seg in f"{prefix}/{path}".split("/") if seg]
+                    route_path = "/" + "/".join(segments)
+                    slices.append(
+                        AuthzSlice(
+                            slice_id=_make_slice_id(rel_path, line_start, http_method, route_path),
+                            file_path=rel_path,
+                            line_start=line_start,
+                            line_end=method.end_point[0] + 1,
+                            language="java",
+                            framework="spring",
+                            http_method=http_method,
+                            route_path=route_path,
+                            handler_name=f"{class_name}.{method_name}",
+                            auth_signals=list(guards),
+                            object_id_params=_extract_id_params(
+                                _JAVA_PATH_VARIABLE_RE.sub(r"{\1}", route_path), [], code
+                            ),
+                            db_calls=_detect_signals(code, _JAVA_DB_CALL_PATTERNS),
+                            code_snippet=code[:3500],
+                        )
+                    )
+    return slices
+
+
 def _slice_openapi_connexion(
     spec_files: list[Path],
     op_map: dict[str, _SymbolDef],
@@ -901,7 +1071,7 @@ def extract_slices(
         parsed.append((path, rel_path, data, tree_root, lang_name))
         if lang_name == "python":
             _index_python_defs(rel_path, tree_root, data, symbols, op_map)
-        else:
+        elif lang_name != "java":
             _index_js_defs(rel_path, tree_root, data, symbols)
 
     slices, covered = _slice_openapi_connexion(spec_files, op_map, symbols, allowed_files, base_dir)
@@ -910,6 +1080,8 @@ def extract_slices(
             continue
         if lang_name == "python":
             slices.extend(_slice_python_file(rel_path, tree_root, data, symbols, covered))
+        elif lang_name == "java":
+            slices.extend(_slice_java_file(rel_path, tree_root, data))
         else:
             slices.extend(_slice_js_ts_file(rel_path, tree_root, data, lang_name, symbols))
 
