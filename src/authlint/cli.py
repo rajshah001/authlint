@@ -128,6 +128,7 @@ def _cmd_bench(args: argparse.Namespace) -> int:
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(json.dumps(result.to_dict(), indent=2) + "\n", encoding="utf-8")
     print(result.format_summary())
+    print(result.format_breakdown())
     return 0
 
 

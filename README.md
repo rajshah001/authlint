@@ -50,6 +50,23 @@ Evaluated strictly offline on **Apple M4 (16 GB unified memory)** against the **
 - Moving to **7B + expanded corpus** slashed standalone SLM false positives **3x** (`30.0% -> 10.0%` FPR, only **2 FP out of 20** safe routes) and pushed standalone SLM **Precision to `83.3%`** (beating deterministic rules' `78.9%`).
 - **Hybrid mode** beats both rules and zero-shot base 3B substantially (**`+15–20 pts` Recall**, **`+4.9–5.7 pts` F1**, **`+5 pts` Rule-ID Accuracy**).
 
+### Per-Rule / Per-CWE Breakdown
+
+`authlint bench` scores every rule label from the same verdicts as the case-level row: **TP** = rule expected and predicted, **FP** = predicted but not expected, **FN** = expected but not predicted. Rows count labels rather than cases, so they do not sum to the case-level counts: `bm-v08` (expects `AUTHZ-002`) is flagged as `AUTHZ-001`, which is a case-level TP but an `AUTHZ-002` FN plus an `AUTHZ-001` FP, and two safe routes fire two rules each.
+
+| Rule | CWE | TP | FP | FN | Precision | Recall | **F1** |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `AUTHZ-001` | `CWE-639` | 5 | 4 | 1 | 55.6% | 83.3% | 66.7% |
+| `AUTHZ-002` | `CWE-862` | 1 | 0 | 3 | 100.0% | 25.0% | 40.0% |
+| `AUTHZ-003` | `CWE-863` | 3 | 1 | 0 | 75.0% | 100.0% | 85.7% |
+| `AUTHZ-004` | `CWE-915` | 1 | 2 | 2 | 33.3% | 33.3% | 33.3% |
+| `AUTHZ-005` | `CWE-287` | 2 | 0 | 0 | 100.0% | 100.0% | 100.0% |
+| `AUTHZ-006` | `CWE-840` | 2 | 0 | 0 | 100.0% | 100.0% | 100.0% |
+
+*Rules mode on the 40 held-out cases. Each rule maps to one CWE, so the per-CWE rows are the same counts keyed by CWE.*
+
+The aggregate `76.9%` F1 hides a wide spread: `AUTHZ-004` (mass assignment) is the weakest rule at `33.3%` F1, `AUTHZ-002` (missing auth) never misfires but misses `3` of `4` cases, and `AUTHZ-001` (BOLA/IDOR) is the loudest rule with `4` of the `7` per-rule false positives.
+
 ## Real-World End-to-End Validation
 
 Executed locally with `scripts/run_e2e_validation.py` on fresh clones of two real public repositories:
@@ -124,7 +141,11 @@ authlint bench --data data/authz_bench.json --mode rules
 authlint bench --data data/authz_bench.json --mode hybrid --backend mlx \
   --model mlx-community/Qwen2.5-Coder-7B-Instruct-4bit \
   --adapter adapters/authlint-qwen25-7b-lora --with-rule-hints
+
+# Write the full result, including the per-rule / per-CWE breakdown, to JSON
+authlint bench --data data/authz_bench.json --mode rules --json-out bench.json
 ```
+Every run prints the aggregate summary followed by per-rule and per-CWE tables (`TP`/`FP`/`FN`, precision, recall, F1); `--json-out` includes the same breakdown under `by_rule` and `by_cwe`.
 
 ### GitHub Action
 ```yaml
