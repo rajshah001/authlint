@@ -24,6 +24,7 @@ def _escape_md(text: str) -> str:
 def render_table(report: ScanReport) -> str:
     """Render a concise terminal-friendly findings table."""
     counts = report.summary_counts()
+    scope = "new " if report.baseline_path else ""
     lines = [
         f"Authlint v{__version__} | Mode: {report.mode} | Model: {report.model}",
         f"Target: {report.target} | Files: {report.files_scanned} | "
@@ -33,10 +34,12 @@ def render_table(report: ScanReport) -> str:
             f"(CRITICAL={counts['CRITICAL']}, HIGH={counts['HIGH']}, "
             f"MEDIUM={counts['MEDIUM']}, LOW={counts['LOW']})"
         ),
-        "",
     ]
+    if report.baseline_path:
+        lines.append(f"Baseline ({report.baseline_path}): {report.baseline_summary()}")
+    lines.append("")
     if not report.findings:
-        lines.append("PASS: No authorization or business-logic issues detected.")
+        lines.append(f"PASS: No {scope}authorization or business-logic issues detected.")
         return "\n".join(lines)
 
     for idx, f in enumerate(report.findings, start=1):
@@ -58,6 +61,7 @@ def render_json(report: ScanReport) -> str:
 def render_markdown(report: ScanReport) -> str:
     counts = report.summary_counts()
     status = "FAIL" if report.findings else "PASS"
+    scope = "new " if report.baseline_path else ""
     lines = [
         "## Authlint Authorization Review",
         "",
@@ -71,8 +75,16 @@ def render_markdown(report: ScanReport) -> str:
         ),
         "",
     ]
+    if report.baseline_path:
+        lines.extend(
+            [
+                f"**Baseline** (`{_escape_md(report.baseline_path)}`): "
+                f"`{report.baseline_summary()}`",
+                "",
+            ]
+        )
     if not report.findings:
-        lines.append("No authorization or business-logic issues detected.")
+        lines.append(f"No {scope}authorization or business-logic issues detected.")
         return "\n".join(lines)
 
     lines.extend(
@@ -137,21 +149,23 @@ def render_sarif(report: ScanReport) -> str:
             }
         )
 
+    run: dict[str, Any] = {
+        "tool": {
+            "driver": {
+                "name": "Authlint",
+                "version": __version__,
+                "informationUri": "https://github.com/rajshah001/authlint",
+                "rules": rules_list,
+            }
+        },
+        "results": results,
+    }
+    if report.baseline_path:
+        run["properties"] = {"baseline": report.baseline_to_dict()}
+
     sarif = {
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
         "version": "2.1.0",
-        "runs": [
-            {
-                "tool": {
-                    "driver": {
-                        "name": "Authlint",
-                        "version": __version__,
-                        "informationUri": "https://github.com/rajshah001/authlint",
-                        "rules": rules_list,
-                    }
-                },
-                "results": results,
-            }
-        ],
+        "runs": [run],
     }
     return json.dumps(sarif, indent=2)

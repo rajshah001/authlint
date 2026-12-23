@@ -94,7 +94,11 @@ class Finding:
 
 @dataclass
 class ScanReport:
-    """Aggregate report produced by an Authlint scan."""
+    """Aggregate report produced by an Authlint scan.
+
+    When a baseline is applied, ``findings`` holds only the new findings; the
+    baseline-suppressed ones are reduced to ``baseline_suppressed``.
+    """
 
     target: str
     mode: str
@@ -103,6 +107,19 @@ class ScanReport:
     findings: list[Finding]
     duration_seconds: float
     files_scanned: int = 0
+    baseline_path: str = ""
+    baseline_suppressed: int = 0
+
+    def baseline_summary(self) -> str:
+        return f"{len(self.findings)} new, {self.baseline_suppressed} baseline-suppressed"
+
+    def baseline_to_dict(self) -> dict[str, Any]:
+        return {
+            "path": self.baseline_path,
+            "new": len(self.findings),
+            "suppressed": self.baseline_suppressed,
+            "summary": self.baseline_summary(),
+        }
 
     def summary_counts(self) -> dict[str, int]:
         counts = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0}
@@ -116,7 +133,7 @@ class ScanReport:
         return max(SEVERITY_ORDER.get(f.severity, 0) for f in self.findings)
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "target": self.target,
             "mode": self.mode,
             "model": self.model,
@@ -126,3 +143,6 @@ class ScanReport:
             "summary": self.summary_counts(),
             "findings": [f.to_dict() for f in self.findings],
         }
+        if self.baseline_path:
+            payload["baseline"] = self.baseline_to_dict()
+        return payload
