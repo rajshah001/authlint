@@ -193,3 +193,26 @@ def test_cli_bench_prints_breakdown_and_json_out(
     assert payload["by_cwe"]["CWE-862"] == pytest.approx(
         {"tp": 1, "fp": 0, "fn": 3, "precision": 1.0, "recall": 0.25, "f1": 0.4}
     )
+
+
+def test_cli_bench_fail_under_exit_codes(capsys: pytest.CaptureFixture[str]) -> None:
+    bench = ["bench", "--data", _BENCH, "--mode", "rules"]
+
+    # Without the flag the command still exits 0 and prints no gate verdict.
+    assert cli_main(bench) == 0
+    assert not re.search(r"^(PASS|FAIL):", capsys.readouterr().out, flags=re.MULTILINE)
+
+    assert cli_main([*bench, "--fail-under", "0.5"]) == 0
+    assert capsys.readouterr().out.splitlines()[-1] == "PASS: F1=76.9% meets --fail-under 0.5"
+    assert cli_main([*bench, "--fail-under", "0.9"]) == 1
+    assert capsys.readouterr().out.splitlines()[-1] == "FAIL: F1=76.9% is below --fail-under 0.9"
+
+    # Exactly at the threshold passes; only a strictly lower F1 fails.
+    f1 = run_benchmark(_BENCH, mode="rules").f1
+    assert cli_main([*bench, "--fail-under", repr(f1)]) == 0
+
+    # A percentage typed instead of a fraction must not silently gate on an impossible F1.
+    with pytest.raises(SystemExit) as excinfo:
+        cli_main([*bench, "--fail-under", "70"])
+    assert excinfo.value.code == 2
+    assert "expected an F1 between 0 and 1, got 70" in capsys.readouterr().err

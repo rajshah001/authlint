@@ -144,8 +144,11 @@ authlint bench --data data/authz_bench.json --mode hybrid --backend mlx \
 
 # Write the full result, including the per-rule / per-CWE breakdown, to JSON
 authlint bench --data data/authz_bench.json --mode rules --json-out bench.json
+
+# CI regression gate: exit 1 when aggregate F1 falls below the threshold
+authlint bench --data data/authz_bench.json --mode rules --fail-under 0.7
 ```
-Every run prints the aggregate summary followed by per-rule and per-CWE tables (`TP`/`FP`/`FN`, precision, recall, F1); `--json-out` includes the same breakdown under `by_rule` and `by_cwe`.
+Every run prints the aggregate summary followed by per-rule and per-CWE tables (`TP`/`FP`/`FN`, precision, recall, F1); `--json-out` includes the same breakdown under `by_rule` and `by_cwe`. `--fail-under` takes an F1 in `[0, 1]` and exits `1` when aggregate F1 is strictly below it, `0` otherwise.
 
 ### GitHub Action
 ```yaml
