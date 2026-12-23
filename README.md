@@ -98,6 +98,41 @@ authlint scan ./my-api \
 authlint scan ./my-api --mode hybrid --backend openai --base-url http://localhost:11434/v1 --model qwen2.5-coder:7b
 ```
 
+### Baseline Known Findings (Incremental Gate)
+Adopt Authlint on an existing codebase without reopening known debt: record the current findings once, then fail CI only when something *new* appears.
+
+```bash
+# 1. Record the current findings (the exit code is unaffected on this run)
+authlint scan ./my-api --mode rules --update-baseline authlint-baseline.json
+
+# 2. Gate on new findings only — commit the baseline and run this in CI
+authlint scan ./my-api --mode rules --format sarif --output authlint.sarif \
+  --baseline authlint-baseline.json --fail-on high
+```
+
+Each finding is reduced to a **fingerprint**: the SHA-256 of the compact JSON array of its rule id and CWE (upper-cased), normalised repo-relative path (`\` → `/`, `./` and redundant segments removed, case preserved) and enclosing function or handler identifier — for example `sha256('["AUTHZ-001","CWE-639","app/routes.py","get_order"]')`. Line numbers, column numbers and source text are excluded, so reformatting or shifted lines never reopen a baselined finding — a new rule, a changed CWE, a moved file or a renamed handler does.
+
+With `--baseline`, baselined findings are suppressed: only new findings are listed, written to `--output` and measured against `--fail-on`, so nothing new means exit code `0`. Every format reports `N new, M baseline-suppressed`:
+
+| Format | Where it is reported |
+| --- | --- |
+| Table | `Baseline (authlint-baseline.json): 1 new, 3 baseline-suppressed` |
+| Markdown | `**Baseline**` line under the status |
+| JSON | `"baseline": {"path": ..., "new": 1, "suppressed": 3, "summary": "1 new, 3 baseline-suppressed"}` |
+| SARIF | `runs[0].properties.baseline` (same object as JSON) |
+
+Suppressed findings are left out of the JSON `findings` and SARIF `results`, so they never open Code Scanning alerts. Adding `--diff` turns it into a PR gate that fails only on new findings in changed files.
+
+The baseline file is versioned JSON (`{"version": 1, "fingerprints": [...]}`) with sorted entries, so updates diff cleanly. A missing, corrupt or unsupported-version baseline exits `2` instead of quietly suppressing nothing. Fixing a finding leaves a stale fingerprint behind that would hide the same finding if reintroduced, so prune regularly by passing both flags on your default branch (for example as a nightly job):
+
+```bash
+authlint scan ./my-api --mode rules --baseline authlint-baseline.json --update-baseline authlint-baseline.json
+```
+
+Paths are relative to the scan `target`, so create, prune and apply the baseline with the same `target`. `--update-baseline` records only what its own scan found and refuses to run with `--diff`.
+
+Because an edited baseline can hide any finding, review its diffs: scanning the branch with the previous baseline lists as `new` exactly the findings the update would suppress.
+
 ### Mine Real GHSA AuthZ Commits
 ```bash
 authlint mine-ghsa --cwes CWE-639,CWE-862,CWE-863,CWE-915,CWE-840 --limit 100 --pages 4 --out data/ghsa_mined.json
