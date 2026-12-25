@@ -13,7 +13,8 @@ Traditional SAST tools catch syntax bugs (SQLi, XSS, hardcoded keys), yet routin
 ┌──────────────────────────────┐         ┌──────────────────────────────┐
 │  Tree-sitter AuthZ Slicer    │         │  data/training_corpus.json   │
 │  FastAPI · Flask · Connexion │         │  (115 cases + real GHSA)     │
-│  Django · Express · Next.js  │         └──────────────┬───────────────┘
+│  Django · Express · Next.js  │         │                              │
+│  AWS Lambda authorizers      │         └──────────────┬───────────────┘
 └──────────────┬───────────────┘                        │ train_mlx_lora.sh
                │  ≤1,400-token AuthZ slice              ▼
                ▼                         ┌──────────────────────────────┐
@@ -26,6 +27,18 @@ Traditional SAST tools catch syntax bugs (SQLi, XSS, hardcoded keys), yet routin
                                   ▼
       Table · JSON · Markdown (PR summary) · SARIF 2.1.0 (Code Scanning)
 ```
+
+## Supported Frameworks
+
+| Framework | Language | AuthZ slice selected |
+| --- | --- | --- |
+| FastAPI | Python | `@app.get(...)` / `@router.get(...)` decorated handlers |
+| Flask | Python | `@app.route(...)`-style decorated handlers |
+| Django | Python | `APIView`/`ViewSet` methods and `@api_view` / `@login_required` views |
+| Connexion | Python | Handlers bound to `operationId` in OpenAPI/Swagger specs |
+| Express | JS/TS | `app.get('/path', middleware, handler)` registrations |
+| Next.js | JS/TS | Exported `GET`/`POST`/... handlers in `app/**/route.ts` |
+| AWS Lambda authorizers | Python | Module-level `lambda_handler`/`handler` reading `headers`, `queryStringParameters`, `requestContext`, `authorizationToken`, or `rawPath` from its `event` argument (token and request forms) |
 
 ## Disjoint Benchmark (`data/authz_bench.json`)
 

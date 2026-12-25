@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
+import pytest
+
+from authlint.models import AuthzSlice
 from authlint.slicer import extract_slices
 
 
@@ -102,3 +106,115 @@ def test_express_and_nextjs_slicing(tmp_path: Path) -> None:
     assert by_fw["nextjs"].route_path == "/api/orgs/[orgId]"
     assert "orgId" in by_fw["nextjs"].object_id_params
     assert "getServerSession" in by_fw["nextjs"].auth_signals
+
+
+LAMBDA_FIXTURES = Path(__file__).parent / "fixtures" / "lambda"
+
+
+def _lambda_slices(target: Path) -> list[AuthzSlice]:
+    slices, _ = extract_slices(target)
+    assert all(sl.framework == "lambda" for sl in slices)
+    return slices
+
+
+def _function_source(path: Path, name: str) -> str:
+    """Return the verbatim source of a fixture's trailing handler function."""
+    source = path.read_text(encoding="utf-8")
+    start = source.index(f"def {name}(")
+    return source[start:].rstrip("\n")
+
+
+def test_lambda_token_authorizer_slice_contains_policy_effect_statements() -> None:
+    fixture = LAMBDA_FIXTURES / "authorizer_token.py"
+    source = fixture.read_text(encoding="utf-8")
+    (sl,) = _lambda_slices(fixture)
+    assert sl.handler_name == "lambda_handler"
+    assert sl.http_method == "ANY"
+    assert sl.route_path == "/lambda_handler"
+    # The whole function body is emitted as one untruncated slice.
+    assert sl.code_snippet == _function_source(fixture, "lambda_handler")
+    assert re.findall(r'"Effect": "(\w+)"', sl.code_snippet) == ["Deny", "Allow"]
+    assert sl.line_start == source[: source.index("def lambda_handler")].count("\n") + 1
+    assert sl.line_end == source.count("\n")
+    assert "verify_token" in sl.auth_signals
+    assert any("def verify_token" in helper for helper in sl.helper_snippets)
+
+
+def test_lambda_request_authorizer_slice_detects_header_check() -> None:
+    fixture = LAMBDA_FIXTURES / "authorizer_request.py"
+    (sl,) = _lambda_slices(fixture)
+    assert sl.handler_name == "handler"
+    assert sl.route_path == "/handler"
+    assert "auth_header_read" in sl.auth_signals
+    assert sl.code_snippet == _function_source(fixture, "handler")
+
+
+def test_lambda_plain_handler_yields_no_slice() -> None:
+    assert extract_slices(LAMBDA_FIXTURES / "plain_handler.py")[0] == []
+    # Scanning every Lambda fixture still yields only the two authorizers.
+    slices, files_count = extract_slices(LAMBDA_FIXTURES)
+    assert files_count == 3
+    assert [sl.file_path for sl in slices] == ["authorizer_request.py", "authorizer_token.py"]
+
+
+@pytest.mark.parametrize(
+    "read",
+    [
+        'event["headers"]',
+        "event.get('queryStringParameters')",
+        'event["requestContext"]["authorizer"]["principalId"]',
+        'event.get("authorizationToken", "")',
+        "event.get('rawPath') or '/'",
+    ],
+)
+def test_lambda_handler_selected_by_event_key_read(tmp_path: Path, read: str) -> None:
+    (tmp_path / "app.py").write_text(
+        f"def handler(event, context):\n    value = {read}\n", encoding="utf-8"
+    )
+    (sl,) = _lambda_slices(tmp_path)
+    assert sl.handler_name == "handler"
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        # Listed key read from something other than the handler's event argument
+        'def handler(event, context):\n    headers = json.loads(event["body"])["headers"]\n',
+        # Not a Lambda handler name
+        'def authorizer(event, context):\n    return event["headers"]\n',
+        # Nested inside another function, so not module-level
+        "def outer(event, context):\n"
+        "    def handler(event, context):\n"
+        '        return event["headers"]\n',
+    ],
+)
+def test_lambda_handler_rejected(tmp_path: Path, code: str) -> None:
+    (tmp_path / "app.py").write_text(code, encoding="utf-8")
+    assert extract_slices(tmp_path)[0] == []
+
+
+def test_lambda_handler_event_argument_matched_by_position(tmp_path: Path) -> None:
+    (tmp_path / "app.py").write_text(
+        'def lambda_handler(evt: dict, ctx: object) -> dict:\n    return evt["headers"]\n',
+        encoding="utf-8",
+    )
+    (sl,) = _lambda_slices(tmp_path)
+    assert sl.handler_name == "lambda_handler"
+
+
+def test_lambda_decorated_handler_sliced_once_without_route_duplicates(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "app.py").write_text(
+        "@tracer.capture_lambda_handler\n"
+        "def handler(event, context):\n"
+        "    return event['headers']\n"
+        "@app.route('/items')\n"
+        "def handler(event):\n"
+        "    return jsonify(event['headers'])\n",
+        encoding="utf-8",
+    )
+    slices, _ = extract_slices(tmp_path)
+    # The traced handler is sliced once; the route decorator keeps its Flask slice only.
+    assert [(sl.framework, sl.line_start) for sl in slices] == [("lambda", 1), ("flask", 4)]
+    assert slices[0].code_snippet.startswith("@tracer.capture_lambda_handler\n")

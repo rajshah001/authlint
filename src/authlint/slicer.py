@@ -43,6 +43,11 @@ TEST_DIRS = frozenset({"tests", "test", "__tests__", "spec", "e2e"})
 
 HTTP_METHODS = frozenset({"get", "post", "put", "patch", "delete", "head", "options"})
 
+LAMBDA_HANDLER_NAMES = frozenset({"lambda_handler", "handler"})
+LAMBDA_EVENT_KEYS = frozenset(
+    {"headers", "queryStringParameters", "requestContext", "authorizationToken", "rawPath"}
+)
+
 _ID_PARAM_RE = re.compile(
     r"^(?:id|uuid|pk|slug|username|user_name|email|title|book_title|name|"
     r"[a-z0-9_]*_(?:id|uuid|pk|slug|key|ref|code|num|number|name|email|title)|"
@@ -536,6 +541,84 @@ def _parse_py_route_decorator(
     return framework, http_method, route_path or "/"
 
 
+def _reads_lambda_event_key(func_node: Node, event_name: str, source_bytes: bytes) -> bool:
+    """True when a handler reads a Lambda request key off its event argument."""
+
+    def _is_event(node: Node | None) -> bool:
+        return (
+            node is not None
+            and node.type == "identifier"
+            and _node_text(node, source_bytes) == event_name
+        )
+
+    def _string_value(node: Node | None) -> str:
+        if node is None or node.type != "string":
+            return ""
+        return _strip_quotes(_node_text(node, source_bytes))
+
+    for node in _walk_nodes(func_node):
+        key_node = None
+        if node.type == "subscript" and _is_event(node.child_by_field_name("value")):
+            key_node = node.child_by_field_name("subscript")
+        elif node.type == "call":
+            fn_node = node.child_by_field_name("function")
+            args_node = node.child_by_field_name("arguments")
+            if (
+                fn_node is not None
+                and _node_text(fn_node.child_by_field_name("attribute"), source_bytes) == "get"
+                and _is_event(fn_node.child_by_field_name("object"))
+                and args_node is not None
+                and args_node.named_children
+            ):
+                key_node = args_node.named_children[0]
+        if _string_value(key_node) in LAMBDA_EVENT_KEYS:
+            return True
+    return False
+
+
+def _slice_lambda_authorizer(
+    node: Node,
+    rel_path: str,
+    root_node: Node,
+    source_bytes: bytes,
+    symbols: dict[str, list[_SymbolDef]],
+) -> AuthzSlice | None:
+    """Return one slice when a module-level Lambda handler reads request keys from its event."""
+    func_node = (
+        node if node.type == "function_definition" else node.child_by_field_name("definition")
+    )
+    if func_node is None or node.parent != root_node:
+        return None
+    fn_name = _node_text(func_node.child_by_field_name("name"), source_bytes)
+    param_names = _extract_py_param_names(func_node, source_bytes)
+    if fn_name not in LAMBDA_HANDLER_NAMES or not param_names:
+        return None
+    # Lambda passes the event as the handler's first positional argument, whatever it is named
+    if not _reads_lambda_event_key(func_node, param_names[0], source_bytes):
+        return None
+    route_path = f"/{fn_name}"
+    full_code = _node_text(node, source_bytes)
+    helpers = _resolve_helpers(full_code, fn_name, rel_path, symbols)
+    combined_for_signals = full_code + "\n" + "\n".join(helpers)
+    line_start = node.start_point[0] + 1
+    return AuthzSlice(
+        slice_id=_make_slice_id(rel_path, line_start, "ANY", route_path),
+        file_path=rel_path,
+        line_start=line_start,
+        line_end=node.end_point[0] + 1,
+        language="python",
+        framework="lambda",
+        http_method="ANY",
+        route_path=route_path,
+        handler_name=fn_name,
+        auth_signals=_detect_signals(combined_for_signals, _AUTH_SIGNAL_PATTERNS),
+        object_id_params=_extract_id_params(route_path, param_names, full_code),
+        db_calls=_detect_signals(combined_for_signals, _DB_CALL_PATTERNS),
+        code_snippet=full_code[:3500],
+        helper_snippets=helpers,
+    )
+
+
 def _slice_python_file(
     rel_path: str,
     root_node: Node,
@@ -571,6 +654,11 @@ def _slice_python_file(
                     for k in ("api_view", "login_required", "permission_classes", "csrf_exempt")
                 ) and any(p == "request" for p in param_names)
                 if not is_django_view:
+                    lambda_slice = _slice_lambda_authorizer(
+                        node, rel_path, root_node, source_bytes, symbols
+                    )
+                    if lambda_slice is not None:
+                        slices.append(lambda_slice)
                     continue
                 methods_m = re.search(r"api_view\s*\(\s*\[([^\]]+)\]", " ".join(dec_texts))
                 method = (
@@ -618,6 +706,12 @@ def _slice_python_file(
                     helper_snippets=helpers,
                 )
             )
+        elif node.type == "function_definition":
+            lambda_slice = _slice_lambda_authorizer(
+                node, rel_path, root_node, source_bytes, symbols
+            )
+            if lambda_slice is not None:
+                slices.append(lambda_slice)
         elif node.type == "class_definition":
             cls_text = _node_text(node, source_bytes)
             if not re.search(
