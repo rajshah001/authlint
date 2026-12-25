@@ -14,7 +14,8 @@ Traditional SAST tools catch syntax bugs (SQLi, XSS, hardcoded keys), yet routin
 │  Tree-sitter AuthZ Slicer    │         │  data/training_corpus.json   │
 │  FastAPI · Flask · Connexion │         │  (115 cases + real GHSA)     │
 │  Django · Express · Next.js  │         └──────────────┬───────────────┘
-└──────────────┬───────────────┘                        │ train_mlx_lora.sh
+│  Hono                        │                        │ train_mlx_lora.sh
+└──────────────┬───────────────┘                        │
                │  ≤1,400-token AuthZ slice              ▼
                ▼                         ┌──────────────────────────────┐
 ┌──────────────────────────────┐         │  Local MLX QLoRA Adapter     │
@@ -143,6 +144,7 @@ authlint bench --data data/authz_bench.json --mode hybrid --backend mlx \
 ## Limitations (v0.2.0)
 - **Dataset scale:** `115` training cases (`97` train / `18` valid, including `8` real mined GHSA records) dramatically improved precision over v0.1 (`7 -> 1` FP on `full-stack-fastapi-template`), but scaling to 1,500–2,500+ real GHSA commits is still needed for production standalone SLM use.
 - **1-hop helper resolution:** Cross-file slicing follows direct 1-hop helper/CRUD/middleware calls; deep multi-hop dependency chains and runtime policy engines (OPA/Casbin/RLS) are not yet traced.
+- **Hono middleware is matched by name:** Routes inherit `app.use()` middleware by path, and a middleware counts as authentication only when its name or import matches `jwt`, `auth`, `session`, `basicAuth`, `bearerAuth` or `csrf`. Any other middleware is reported as *unknown* and the route is still reviewed as unauthenticated; mounts (`app.route()`) are resolved within a single file.
 - **No dynamic testing:** Static/semantic code review only; no live HTTP probing.
 - **Weights not bundled in git:** LoRA adapters (`adapters/`) are gitignored; reproduce locally via `./scripts/train_mlx_lora.sh` or upload/pull from HuggingFace Hub via `scripts/publish_hf.py`.
 
