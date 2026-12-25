@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import re
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import tree_sitter_javascript as ts_js
@@ -42,6 +42,8 @@ SKIP_DIRS = frozenset(
 TEST_DIRS = frozenset({"tests", "test", "__tests__", "spec", "e2e"})
 
 HTTP_METHODS = frozenset({"get", "post", "put", "patch", "delete", "head", "options"})
+HONO_ALL_METHODS = "GET/POST/PUT/PATCH/DELETE"
+HONO_AUTH_MW_RE = re.compile(r"jwt|auth|session|basicAuth|bearerAuth|csrf", re.I)
 
 _ID_PARAM_RE = re.compile(
     r"^(?:id|uuid|pk|slug|username|user_name|email|title|book_title|name|"
@@ -182,6 +184,35 @@ class _SymbolDef:
     line_end: int
     language: str
     module_hint: str
+
+
+@dataclass(eq=False)
+class _HonoApp:
+    """A `new Hono()` instance: its base path, `use()` middleware, and apps mounting it."""
+
+    base_path: str = ""
+    uses: list[tuple[str | None, list[tuple[str, bool]]]] = field(default_factory=list)
+    parents: list[tuple[str, _HonoApp]] = field(default_factory=list)
+
+
+@dataclass
+class _HonoApps:
+    """Hono instances in one file, keyed by variable name or by `new Hono()` node id."""
+
+    source_bytes: bytes
+    imports: dict[str, tuple[str, str]] = field(default_factory=dict)
+    named: dict[str, _HonoApp] = field(default_factory=dict)
+    inline: dict[int, _HonoApp] = field(default_factory=dict)
+    routes: list[tuple[_HonoApp, Node]] = field(default_factory=list)
+
+    def app(self, expr: Node) -> _HonoApp | None:
+        """The app an expression acts on, following method chains to their base."""
+        root = _chain_base(expr)
+        if root.type == "identifier":
+            return self.named.get(_node_text(root, self.source_bytes))
+        if _is_hono_ctor(root, self.source_bytes, self.imports):
+            return self.inline.get(root.id)
+        return None
 
 
 def _make_slice_id(rel_path: str, line_start: int, method: str, route: str) -> str:
@@ -765,6 +796,234 @@ def _infer_nextjs_route(rel_path: str) -> str | None:
     return "/" + "/".join(parts)
 
 
+def _hono_imports(root_node: Node, source_bytes: bytes) -> dict[str, tuple[str, str]]:
+    """Map local names to `(imported name, module)`, e.g. `requireToken -> ("jwt", "hono/jwt")`."""
+    imports: dict[str, tuple[str, str]] = {}
+    for node in _walk_nodes(root_node):
+        if node.type != "import_statement":
+            continue
+        module = _strip_quotes(_node_text(node.child_by_field_name("source"), source_bytes))
+        clause = next((c for c in node.children if c.type == "import_clause"), None)
+        if clause is None:
+            continue
+        for part in clause.children:
+            if part.type == "identifier":
+                imports[_node_text(part, source_bytes)] = ("default", module)
+            elif part.type == "namespace_import":
+                name = part.named_children[-1]
+                imports[_node_text(name, source_bytes)] = ("*", module)
+            elif part.type == "named_imports":
+                for spec in part.children:
+                    if spec.type != "import_specifier":
+                        continue
+                    original = spec.child_by_field_name("name")
+                    alias = spec.child_by_field_name("alias")
+                    imports[_node_text(alias or spec, source_bytes)] = (
+                        _node_text(original or alias, source_bytes),
+                        module,
+                    )
+    return imports
+
+
+def _is_hono_ctor(node: Node, source_bytes: bytes, imports: dict[str, tuple[str, str]]) -> bool:
+    """Whether `node` is a `new Hono()` expression."""
+    if node.type != "new_expression":
+        return False
+    name = _node_text(node.child_by_field_name("constructor"), source_bytes)
+    return name == "Hono" or imports.get(name) == ("Hono", "hono")
+
+
+def _chain_base(expr: Node) -> Node:
+    """Base of a method chain: `app` for `app.use()`, the `new Hono()` for `new Hono().get()`."""
+    root = expr
+    while root.type in ("member_expression", "call_expression"):
+        base = root.child_by_field_name("object")
+        fn = root.child_by_field_name("function")
+        if base is None and fn is not None:
+            base = fn.child_by_field_name("object")
+        if base is None:
+            break
+        root = base
+    return root
+
+
+def _hono_mw(
+    node: Node, source_bytes: bytes, imports: dict[str, tuple[str, str]]
+) -> tuple[str, bool]:
+    """Resolve a middleware argument to `(name, is_auth)`, e.g. `jwt({...})` -> `("jwt", True)`."""
+    callee = node
+    if node.type == "call_expression":
+        callee = node.child_by_field_name("function") or node
+    if callee.type not in ("identifier", "member_expression"):
+        return "(anonymous)", False
+    name = _node_text(callee, source_bytes)
+    imported, module = imports.get(
+        _node_text(callee.child_by_field_name("object") or callee, source_bytes), ("", "")
+    )
+    return name, bool(HONO_AUTH_MW_RE.search(f"{name} {imported} {module}"))
+
+
+def _hono_join(prefix: str, path: str) -> str:
+    """Join Hono path segments the way `app.route()` / `basePath()` do (`/api` + `/` -> `/api`)."""
+    if path == "/":
+        return prefix or "/"
+    return prefix.rstrip("/") + path
+
+
+def _hono_use_covers(use_path: str | None, route_path: str) -> bool:
+    """Whether an `app.use(path, mw)` registration applies to a route path."""
+    if use_path is None:
+        return True
+    if use_path.endswith("/*"):
+        return route_path.startswith(f"{use_path[:-2]}/") or route_path == use_path[:-2]
+    return route_path == use_path
+
+
+def _hono_mount_chains(
+    app: _HonoApp, trail: tuple[_HonoApp, ...] = ()
+) -> tuple[tuple[tuple[_HonoApp, str], ...], ...]:
+    """Chains of `(app, mount prefix)` ending at `app`; an unmounted app is its own root."""
+    parents = [(path, parent) for path, parent in app.parents if parent not in trail]
+    if not parents:
+        return (((app, ""),),)
+    return tuple(
+        (*chain, (app, _hono_join(chain[-1][1], path)))
+        for path, parent in parents
+        for chain in _hono_mount_chains(parent, (*trail, app))
+    )
+
+
+def _index_hono(root_node: Node, source_bytes: bytes) -> _HonoApps:
+    """Collect the Hono apps in a file with their middleware, mounts, and route registrations."""
+    hono = _HonoApps(source_bytes=source_bytes, imports=_hono_imports(root_node, source_bytes))
+    # Pass 1: `new Hono()` expressions and the variables bound to them.
+    for node in _walk_nodes(root_node):
+        root: Node = node
+        if node.type == "variable_declarator":
+            name, root = node.child_by_field_name("name"), node.child_by_field_name("value")
+            if name is None or name.type != "identifier" or root is None:
+                continue
+            root = _chain_base(root)
+        if _is_hono_ctor(root, source_bytes, hono.imports):
+            app = hono.inline.setdefault(root.id, _HonoApp())
+            if node.type == "variable_declarator":
+                hono.named[_node_text(name, source_bytes)] = app
+    # Pass 2: middleware, mounts, and base paths, once every app is registered.
+    for node in _walk_nodes(root_node):
+        if node.type != "call_expression":
+            continue
+        fn, args = node.child_by_field_name("function"), node.child_by_field_name("arguments")
+        if fn is None or fn.type != "member_expression" or args is None:
+            continue
+        app = hono.app(node)
+        if app is None:
+            continue
+        prop = _node_text(fn.child_by_field_name("property"), source_bytes)
+        arg_nodes = [c for c in args.children if c.type not in ("(", ")", ",")]
+        if prop in HTTP_METHODS or prop in ("all", "on"):
+            hono.routes.append((app, node))
+            continue
+        first = _node_text(arg_nodes[0], source_bytes) if arg_nodes else ""
+        is_path = first.startswith(("'", '"', "`"))
+        if prop == "use":
+            path = _strip_quotes(first) if is_path else None
+            mws = arg_nodes[1:] if is_path else arg_nodes
+            app.uses.append((path, [_hono_mw(m, source_bytes, hono.imports) for m in mws]))
+        elif prop == "route" and arg_nodes:
+            mount_path = _strip_quotes(first) if is_path and len(arg_nodes) > 1 else "/"
+            child = hono.app(arg_nodes[-1])
+            if child is not None:
+                child.parents.append((mount_path, app))
+        elif prop == "basePath" and is_path:
+            app.base_path = _strip_quotes(first)
+    return hono
+
+
+def _slice_hono_routes(
+    hono: _HonoApps,
+    rel_path: str,
+    lang_name: str,
+    symbols: dict[str, list[_SymbolDef]],
+) -> list[AuthzSlice]:
+    slices: list[AuthzSlice] = []
+    src = hono.source_bytes
+    for app, node in hono.routes:
+        fn = node.child_by_field_name("function")
+        args = node.child_by_field_name("arguments")
+        prop = _node_text(fn.child_by_field_name("property"), src)
+        arg_nodes = [c for c in args.children if c.type not in ("(", ")", ",")]
+        if len(arg_nodes) < (3 if prop == "on" else 2):
+            continue
+        if prop == "on":
+            methods = [
+                m.upper()
+                for m in re.findall(r"['\"]([A-Za-z]+)['\"]", _node_text(arg_nodes[0], src))
+                if m.lower() in HTTP_METHODS
+            ]
+            http_method = "/".join(methods) or HONO_ALL_METHODS
+            arg_nodes = arg_nodes[1:]
+        else:
+            http_method = HONO_ALL_METHODS if prop == "all" else prop.upper()
+        path_text = _node_text(arg_nodes[0], src)
+        if not path_text.startswith(("'", '"', "`")):
+            continue
+        route_path = _strip_quotes(path_text)
+        receiver = _node_text(_chain_base(node), src)
+        call_code = f"{receiver}.{prop}{_node_text(args, src)}"
+        inline = [_hono_mw(a, src, hono.imports) for a in arg_nodes[1:-1]]
+        handler = arg_nodes[-1]
+        handler_name = (
+            _node_text(handler, src)
+            if handler.type == "identifier"
+            else f"{prop}_{route_path.strip('/').replace('/', '_') or 'root'}"
+        )
+        for chain in _hono_mount_chains(app):
+            route = _hono_join(chain[-1][1], _hono_join(app.base_path, route_path))
+            guards = [
+                mw
+                for owner, prefix in chain
+                for use_path, mws in owner.uses
+                if _hono_use_covers(
+                    _hono_join(prefix, _hono_join(owner.base_path, use_path)) if use_path else None,
+                    route,
+                )
+                for mw in mws
+            ] + inline
+            names = [name for name, _ in guards]
+            helpers = _resolve_helpers(call_code, prop, rel_path, symbols)
+            for name in names:
+                for sym in symbols.get(name, [])[:1]:
+                    helpers.append(f"// {sym.file_path}:{sym.line_start}\n{sym.code}")
+            combined = call_code + "\n" + " ".join(names) + "\n" + "\n".join(helpers)
+            auth_signals = _detect_signals(combined, _AUTH_SIGNAL_PATTERNS)
+            unknown_middleware: list[str] = []
+            if any(is_auth for _, is_auth in guards):
+                auth_signals.append("hono_auth_middleware")
+            elif guards:
+                unknown_middleware = names
+            line_start = args.start_point[0] + 1
+            slices.append(
+                AuthzSlice(
+                    slice_id=_make_slice_id(rel_path, line_start, http_method, route),
+                    file_path=rel_path,
+                    line_start=line_start,
+                    line_end=node.end_point[0] + 1,
+                    language=lang_name,
+                    framework="hono",
+                    http_method=http_method,
+                    route_path=route,
+                    handler_name=handler_name,
+                    auth_signals=auth_signals,
+                    object_id_params=_extract_id_params(route, [], call_code),
+                    db_calls=_detect_signals(combined, _DB_CALL_PATTERNS),
+                    code_snippet=call_code[:3500],
+                    helper_snippets=helpers[:3],
+                    unknown_middleware=unknown_middleware,
+                )
+            )
+    return slices
+
+
 def _slice_js_ts_file(
     rel_path: str,
     root_node: Node,
@@ -812,13 +1071,20 @@ def _slice_js_ts_file(
         if slices:
             return slices
 
-    # 2. Express / Fastify route registrations: router.get('/path', mw, handler)
+    # 2. Hono route registrations on `new Hono()` instances
+    hono = _index_hono(root_node, source_bytes) if b"Hono" in source_bytes else None
+    if hono is not None:
+        slices.extend(_slice_hono_routes(hono, rel_path, lang_name, symbols))
+
+    # 3. Express / Fastify route registrations: router.get('/path', mw, handler)
     for node in _walk_nodes(root_node):
         if node.type != "call_expression":
             continue
         fn_node = node.child_by_field_name("function")
         args_node = node.child_by_field_name("arguments")
         if fn_node is None or args_node is None or fn_node.type != "member_expression":
+            continue
+        if hono is not None and hono.app(node) is not None:
             continue
         obj_txt = _node_text(fn_node.child_by_field_name("object"), source_bytes)
         prop_txt = _node_text(fn_node.child_by_field_name("property"), source_bytes).lower()

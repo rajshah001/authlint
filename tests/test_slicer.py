@@ -4,7 +4,105 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from authlint.rules import evaluate_rules
 from authlint.slicer import extract_slices
+
+HONO_FIXTURES = Path(__file__).resolve().parent / "fixtures" / "hono"
+
+
+def _hono_routes(fixture: str) -> dict[str, tuple[set[str], list[str]]]:
+    """Map `METHOD /path` to `(rule ids, unknown middleware)` for one Hono fixture."""
+    slices, files_count = extract_slices(HONO_FIXTURES / fixture)
+    assert files_count == 1
+    assert {s.framework for s in slices} == {"hono"}
+    assert {s.language for s in slices} == {"typescript"}
+    return {
+        f"{s.http_method} {s.route_path}": (
+            {f.rule_id for f in evaluate_rules(s)},
+            s.unknown_middleware,
+        )
+        for s in slices
+    }
+
+
+def test_hono_public_app_is_denied() -> None:
+    routes = _hono_routes("public.ts")
+    assert set(routes) == {
+        "GET /health",
+        "GET /api/users/:id",
+        "POST /api/users",
+        "PUT /api/users/:id",
+        "PATCH /api/users/:id",
+        "GET/POST/PUT/PATCH/DELETE /api/projects",
+    }
+    assert routes["GET /health"] == (set(), [])
+    assert routes["GET /api/users/:id"] == ({"AUTHZ-001", "AUTHZ-002"}, [])
+    for route in (
+        "POST /api/users",
+        "PUT /api/users/:id",
+        "PATCH /api/users/:id",
+        "GET/POST/PUT/PATCH/DELETE /api/projects",
+    ):
+        assert "AUTHZ-002" in routes[route][0], route
+
+
+def test_hono_guarded_app_allows_only_authenticated_routes() -> None:
+    routes = _hono_routes("guarded.ts")
+    assert set(routes) == {
+        "POST /api/users",
+        "PUT/PATCH /api/users/:id",
+        "GET /account",
+        "GET /account/orders",
+        "POST /shop/orders",
+    }
+    # Allow: behind `jwt()`, or an aliased `basicAuth` import recognized by its import.
+    assert routes["POST /api/users"] == (set(), [])
+    assert routes["GET /account"] == (set(), [])
+    assert "AUTHZ-002" not in routes["PUT/PATCH /api/users/:id"][0]
+    # Deny: as in Hono itself, a literal `use` path guards that exact route only.
+    assert routes["GET /account/orders"] == ({"AUTHZ-002"}, [])
+    # Deny: middleware that is not a known auth guard is recorded, never trusted.
+    assert routes["POST /shop/orders"] == ({"AUTHZ-002"}, ["logger"])
+
+
+def test_hono_mounted_router_inherits_middleware() -> None:
+    routes = _hono_routes("mounted_router.ts")
+    assert set(routes) == {"GET /api/users/:id", "POST /api/orders", "DELETE /v1/users/:id"}
+    assert "AUTHZ-002" not in routes["GET /api/users/:id"][0]
+    assert "AUTHZ-002" not in routes["DELETE /v1/users/:id"][0]
+    assert routes["POST /api/orders"] == ({"AUTHZ-002"}, ["logger"])
+
+
+def test_hono_and_express_apps_in_one_file(tmp_path: Path) -> None:
+    (tmp_path / "server.ts").write_text(
+        "import { Hono } from 'hono'\n"
+        "import { jwt } from 'hono/jwt'\n"
+        "const app = new Hono()\n"
+        "app.use('/api/*', jwt())\n"
+        "app.get('/api/users/:id', (c) => c.text('u'))\n"
+        "router.get('/api/users/:id', requireAuth, (req, res) => res.json({}))\n",
+        encoding="utf-8",
+    )
+    slices, _ = extract_slices(tmp_path)
+    assert [(s.framework, s.auth_signals) for s in slices] == [
+        ("hono", ["hono_auth_middleware"]),
+        ("express", ["require_auth"]),
+    ]
+
+
+def test_hono_inline_chained_app_without_import(tmp_path: Path) -> None:
+    (tmp_path / "snippet.ts").write_text(
+        "new Hono()\n"
+        "  .use('/api/*', jwt())\n"
+        "  .get('/api/users/:id', (c) => c.text('u'))\n"
+        "  .get('/open/users/:id', (c) => c.text('u'))\n",
+        encoding="utf-8",
+    )
+    slices, _ = extract_slices(tmp_path)
+    assert [(s.framework, s.route_path, s.auth_signals) for s in slices] == [
+        ("hono", "/api/users/:id", ["hono_auth_middleware"]),
+        ("hono", "/open/users/:id", []),
+    ]
 
 
 def test_fastapi_router_prefix_and_helper(tmp_path: Path) -> None:

@@ -36,10 +36,13 @@ class AuthzSlice:
     db_calls: list[str] = field(default_factory=list)
     code_snippet: str = ""
     helper_snippets: list[str] = field(default_factory=list)
+    unknown_middleware: list[str] = field(default_factory=list)
 
     def compact_context(self, max_chars: int = 5200) -> str:
         """Render a deterministic, token-bounded authorization context for SLM review."""
         auth_txt = ", ".join(self.auth_signals) if self.auth_signals else "NONE DETECTED"
+        if self.unknown_middleware:
+            auth_txt += f" (guarded by unknown middleware: {', '.join(self.unknown_middleware)})"
         params_txt = ", ".join(self.object_id_params) if self.object_id_params else "none"
         db_txt = ", ".join(self.db_calls) if self.db_calls else "none"
         parts = [
